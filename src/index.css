@@ -1,0 +1,268 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+
+  --bg-canvas: #090c12;
+  --bg-surface: #111622;
+  --bg-elevated: #182030;
+  --bg-subtle: #131b29;
+  --border-subtle: #232d42;
+  --border-strong: #33415c;
+
+  --text-primary: #eef2f9;
+  --text-secondary: #a8b6cc;
+  --text-muted: #7c8ca6;
+
+  --blood: #dc2626;
+  --blood-bright: #f87171;
+  --blood-deep: #450a0a;
+  --moon: #93c5fd;
+  --moon-strong: #3b82f6;
+  --amber: #f59e0b;
+  --amber-bright: #fcd34d;
+  --emerald: #10b981;
+  --emerald-bright: #6ee7b7;
+
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --target-size: 28px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  scroll-padding-top: calc(4.25rem + env(safe-area-inset-top, 0px));
+  scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+body {
+  min-block-size: 100svh;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(59, 130, 246, 0.14), transparent 65%),
+    radial-gradient(ellipse 60% 35% at 85% 95%, rgba(185, 28, 28, 0.10), transparent 65%);
+  background-attachment: fixed;
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+p, li {
+  text-wrap: pretty;
+}
+
+:where(button, select, textarea, input:not([type="checkbox"], [type="radio"]), [role="button"]) {
+  min-block-size: var(--target-size);
+}
+
+:where(button) {
+  cursor: pointer;
+}
+
+:where(button:disabled) {
+  cursor: not-allowed;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+/* Dialog scroll locking following Modern Web Guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(4, 6, 10, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+/* Bottom sheet behavior on small screens, centered modal on desktop */
+dialog.app-sheet {
+  margin: auto 0 0 0;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  max-block-size: 88dvh;
+  border-radius: 1.25rem 1.25rem 0 0;
+  padding: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (min-width: 768px) {
+  dialog.app-sheet {
+    margin: auto;
+    inline-size: min(92vw, 48rem);
+    max-block-size: 86dvh;
+    border-radius: 1rem;
+  }
+}
+
+dialog.app-popover-dialog {
+  margin: auto;
+  inline-size: min(92vw, 24rem);
+  max-block-size: 80dvh;
+  border-radius: 1rem;
+  padding: 0;
+}
+
+/* Responsive role table using CSS Container Queries */
+.rules-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-subtle);
+  background-color: rgba(9, 12, 18, 0.45);
+}
+
+.rules-table {
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.rules-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: #151d2c;
+}
+
+.rules-table th,
+.rules-table td {
+  padding: 0.65rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.rules-table thead th {
+  font-weight: 600;
+  font-size: 0.78rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--moon);
+  white-space: nowrap;
+}
+
+.rules-table tbody tr:last-child th,
+.rules-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.rules-table tbody th {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+@container (width < 540px) {
+  .rules-table,
+  .rules-table thead,
+  .rules-table tbody,
+  .rules-table tr,
+  .rules-table th,
+  .rules-table td {
+    display: block;
+  }
+
+  .rules-table thead {
+    display: none;
+  }
+
+  .rules-table tbody tr {
+    margin: 0.5rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .rules-table tbody th {
+    background-color: var(--bg-elevated);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 0.55rem 0.75rem;
+    white-space: normal;
+  }
+
+  .rules-table tbody td {
+    padding: 0.45rem 0.75rem;
+    border-bottom: 1px solid rgba(35, 45, 66, 0.55);
+  }
+
+  .rules-table tbody td:last-child {
+    border-bottom: none;
+  }
+
+  .rules-table tbody td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-weight: 600;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+}
+
+/* Custom typography & utility helpers */
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.surface-card {
+  background-color: rgba(17, 22, 34, 0.92);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+}
+
+.surface-elevated {
+  background-color: rgba(24, 32, 48, 0.94);
+  border: 1px solid var(--border-strong);
+}
+
+.safe-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top, 0px));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* Prevent text selection/callout during long-press role reveal on mobile */
+.hold-reveal-btn {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+/* Focus visibility */
+:focus-visible {
+  outline: 2px solid var(--moon);
+  outline-offset: 2px;
+}
