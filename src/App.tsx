@@ -142,8 +142,8 @@ export default function App() {
             currentUid={session.uid}
             isLocalMode={isLocalMode}
             activeNightCue={activeNightCue}
-            onSubmitNight1={(targetUid, seerRes) =>
-              transport.submitNight1Action(room.roomCode, session.uid, targetUid, seerRes)
+            onSubmitNight1={(targets, seerRes) =>
+              transport.submitNight1Action(room.roomCode, session.uid, targets, seerRes)
             }
             onSubmitWitch={(action) =>
               transport.submitWitchAction(room.roomCode, session.uid, action)
@@ -159,7 +159,9 @@ export default function App() {
         {(room.phase === 'HUNTER_SHOT' ||
           room.phase === 'LAST_WORDS' ||
           room.phase === 'DISCUSSION' ||
-          room.phase === 'DAY_VOTE') && (
+          room.phase === 'DAY_VOTE' ||
+          room.phase === 'DEFENSE' ||
+          room.phase === 'TRIAL_VOTE') && (
           <DayPhaseView
             room={room}
             currentUid={session.uid}
@@ -172,6 +174,9 @@ export default function App() {
             }
             onSubmitDayVote={(targetUid) =>
               transport.submitDayVote(room.roomCode, session.uid, targetUid)
+            }
+            onSubmitTrialVote={(choice) =>
+              transport.submitTrialVote(room.roomCode, session.uid, choice)
             }
             onForceAdvance={async () => {
               await transport.advancePhase(room.roomCode, session.uid, room.stateVersion, {

@@ -7,6 +7,7 @@ export const MAX_HISTORY_ENTRIES = 60;
 
 export const ROLE_ORDER: RoleId[] = [
   'WOLF',
+  'WOLF_CUB',
   'CURSED_WOLF',
   'SEER',
   'GUARD',
@@ -14,6 +15,15 @@ export const ROLE_ORDER: RoleId[] = [
   'WITCH',
   'TANNER',
   'VILLAGER',
+];
+
+export const HIDDEN_POOL_CANDIDATES: RoleId[] = [
+  'VILLAGER',
+  'GUARD',
+  'HUNTER',
+  'WITCH',
+  'CURSED_WOLF',
+  'TANNER',
 ];
 
 export type RoleFaction = 'WOLF' | 'VILLAGER' | 'NEUTRAL';
@@ -44,6 +54,18 @@ export const ROLE_META: Record<RoleId, RoleMeta> = {
     accentColor: '#ef4444',
     badgeClass: 'bg-red-950/70 text-red-300 border-red-700/50',
   },
+  WOLF_CUB: {
+    id: 'WOLF_CUB',
+    name: 'Sói Con',
+    shortName: 'Sói Con',
+    faction: 'WOLF',
+    factionLabel: 'Phe Sói',
+    shortDescription: 'Thuộc phe Sói. Khi chết sẽ kích hoạt Đêm Cuồng Nộ cho đàn Sói cắn tối đa 2 người đêm kế tiếp.',
+    specialNote: 'Tiên Tri soi ra "Sói". Không lộ vai lúc chết. Chết do treo cổ, độc hoặc bắn trả đều kích hoạt cho đêm sau (không hồi tố cùng đêm, không cộng dồn).',
+    nightActionLabel: 'Chọn con mồi đêm nay',
+    accentColor: '#fb7185',
+    badgeClass: 'bg-rose-950/75 text-rose-200 border-rose-600/60',
+  },
   CURSED_WOLF: {
     id: 'CURSED_WOLF',
     name: 'Bán Sói (Bị Nguyền)',
@@ -62,7 +84,7 @@ export const ROLE_META: Record<RoleId, RoleMeta> = {
     faction: 'VILLAGER',
     factionLabel: 'Phe Dân',
     shortDescription: 'Mỗi đêm soi 1 người để biết là "Sói" hay "Dân".',
-    specialNote: 'Kết quả hiện ngay trên màn hình sau khi Chốt. Bán Sói chưa hóa Sói sẽ soi ra "Dân".',
+    specialNote: 'Kết quả hiện ngay trên màn hình sau khi Chốt. Sói Con soi ra "Sói"; Bán Sói chưa hóa Sói soi ra "Dân".',
     nightActionLabel: 'Chọn người muốn soi',
     accentColor: '#93c5fd',
     badgeClass: 'bg-sky-950/70 text-sky-300 border-sky-700/50',
@@ -97,7 +119,7 @@ export const ROLE_META: Record<RoleId, RoleMeta> = {
     faction: 'VILLAGER',
     factionLabel: 'Phe Dân',
     shortDescription: 'Có 1 bình cứu (thấy nạn nhân của Sói) và 1 bình độc.',
-    specialNote: 'Dùng tối đa 1 bình/đêm. Bình độc vượt qua cả Bảo Vệ. Có thể cấm tự cứu Đêm 1.',
+    specialNote: 'Dùng tối đa 1 bình/đêm (Đêm Cuồng Nộ chỉ cứu được 1 trong 2 mục tiêu). Bình độc vượt qua cả Bảo Vệ.',
     accentColor: '#2dd4bf',
     badgeClass: 'bg-teal-950/70 text-teal-300 border-teal-700/50',
   },
@@ -119,7 +141,7 @@ export const ROLE_META: Record<RoleId, RoleMeta> = {
     faction: 'VILLAGER',
     factionLabel: 'Phe Dân',
     shortDescription: 'Không có kỹ năng ban đêm; suy luận và bỏ phiếu ban ngày để tìm Sói.',
-    specialNote: 'Đồng lòng phát hiện và treo cổ hết Sói (kể cả Bán Sói đã hóa Sói) để chiến thắng.',
+    specialNote: 'Đồng lòng phát hiện và treo cổ hết Sói (kể cả Sói Con và Bán Sói đã hóa Sói) để chiến thắng.',
     accentColor: '#cbd5e1',
     badgeClass: 'bg-slate-800/80 text-slate-200 border-slate-600/60',
   },
@@ -155,13 +177,14 @@ export const PRESET_META: Record<PresetId, PresetMeta> = {
     id: 'CUSTOM',
     name: 'Bộ 4 — Tùy chỉnh',
     shortName: 'Tùy chỉnh',
-    tagline: 'Tự do chỉnh số lượng từng vai trò trong 8 vai chuẩn.',
+    tagline: 'Tự do chỉnh số lượng từng vai trò trong 9 vai chuẩn.',
   },
 };
 
 export function emptyRoleCounts(): RoleCounts {
   return {
     WOLF: 0,
+    WOLF_CUB: 0,
     CURSED_WOLF: 0,
     SEER: 0,
     GUARD: 0,
@@ -185,6 +208,35 @@ export function wolfTotal(n: number): number {
   return 5;
 }
 
+export function suggestEnableWolfCub(n: number): boolean {
+  return n >= 9;
+}
+
+/**
+ * Checks whether a non-custom preset has >= 2 regular wolves so 1 can be replaced by WOLF_CUB.
+ */
+export function canEnableWolfCubForPreset(
+  preset: Exclude<PresetId, 'CUSTOM'>,
+  rawCount: number,
+): boolean {
+  const baseCounts = computePresetRoles(preset, rawCount, { enableWolfCub: false });
+  return baseCounts.WOLF >= 2;
+}
+
+export function suggestHiddenPoolExtraRoles(
+  preset: PresetId,
+  count: 1 | 2,
+): RoleId[] {
+  if (preset === 'CURSED') {
+    // Keep Witch out by default so "peaceful night" deduction stays intact
+    return (['VILLAGER', 'HUNTER'] as RoleId[]).slice(0, count);
+  }
+  if (preset === 'STANDARD') {
+    return (['VILLAGER', 'WITCH'] as RoleId[]).slice(0, count);
+  }
+  return (['VILLAGER', 'GUARD'] as RoleId[]).slice(0, count);
+}
+
 export function sumRoleCounts(counts: RoleCounts): number {
   return ROLE_ORDER.reduce((sum, id) => sum + Math.max(0, counts[id] || 0), 0);
 }
@@ -192,6 +244,7 @@ export function sumRoleCounts(counts: RoleCounts): number {
 export function computePresetRoles(
   preset: Exclude<PresetId, 'CUSTOM'>,
   rawCount: number,
+  options: { enableWolfCub?: boolean } = {},
 ): RoleCounts {
   const n = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, Math.floor(rawCount)));
   const counts = emptyRoleCounts();
@@ -225,9 +278,101 @@ export function computePresetRoles(
     counts.HUNTER = n >= 10 ? 1 : 0;
   }
 
+  // Replace 1 regular wolf with 1 Wolf Cub ONLY when base preset has >= 2 regular wolves
+  if (options.enableWolfCub && counts.WOLF >= 2) {
+    counts.WOLF -= 1;
+    counts.WOLF_CUB = 1;
+  }
+
   const assigned = sumRoleCounts(counts);
   counts.VILLAGER = Math.max(0, n - assigned);
   return counts;
+}
+
+export interface HiddenPoolBreakdown {
+  lockedCounts: RoleCounts;
+  lockedRoles: RoleId[];
+  flexCounts: RoleCounts;
+  flexPoolRoles: RoleId[];
+  /** Distinct roles that have count > 0 in the flex pool */
+  flexRoleIds: RoleId[];
+  extraCount: 1 | 2;
+}
+
+/**
+ * Splits a role configuration into locked roles (all Wolves, Wolf Cub, 1 Seer)
+ * and the flexible pool (+extraCount backup roles) for Hidden Pool mode.
+ */
+export function computeHiddenPoolBreakdown(
+  roleCounts: RoleCounts,
+  hostSettings: Pick<HostSettings, 'hiddenPoolExtraCount' | 'hiddenPoolExtraRoles'>,
+): HiddenPoolBreakdown {
+  const lockedCounts = emptyRoleCounts();
+  const flexCounts = emptyRoleCounts();
+
+  lockedCounts.WOLF = Math.max(0, roleCounts.WOLF ?? 0);
+  lockedCounts.WOLF_CUB = Math.max(0, roleCounts.WOLF_CUB ?? 0);
+  lockedCounts.SEER = Math.min(1, Math.max(0, roleCounts.SEER ?? 0));
+
+  for (const roleId of ROLE_ORDER) {
+    const remaining = Math.max(0, (roleCounts[roleId] ?? 0) - lockedCounts[roleId]);
+    if (remaining > 0) {
+      flexCounts[roleId] = remaining;
+    }
+  }
+
+  const extraCount: 1 | 2 = hostSettings.hiddenPoolExtraCount === 2 ? 2 : 1;
+  const extras = (hostSettings.hiddenPoolExtraRoles ?? [])
+    .filter((r) => HIDDEN_POOL_CANDIDATES.includes(r))
+    .slice(0, extraCount);
+
+  for (const extraRole of extras) {
+    flexCounts[extraRole] += 1;
+  }
+
+  const lockedRoles: RoleId[] = [];
+  const flexPoolRoles: RoleId[] = [];
+  const flexRoleIds: RoleId[] = [];
+
+  for (const roleId of ROLE_ORDER) {
+    for (let i = 0; i < lockedCounts[roleId]; i += 1) {
+      lockedRoles.push(roleId);
+    }
+    if (flexCounts[roleId] > 0) {
+      flexRoleIds.push(roleId);
+      for (let i = 0; i < flexCounts[roleId]; i += 1) {
+        flexPoolRoles.push(roleId);
+      }
+    }
+  }
+
+  return {
+    lockedCounts,
+    lockedRoles,
+    flexCounts,
+    flexPoolRoles,
+    flexRoleIds,
+    extraCount,
+  };
+}
+
+/**
+ * Returns true if a role is guaranteed in the match OR could appear via the Hidden Pool.
+ * Used for Anti-leak timers (NIGHT_2 for Witch) and Cafe voice schedules.
+ */
+export function couldRoleAppearInMatch(
+  roleCounts: RoleCounts,
+  hostSettings: Pick<
+    HostSettings,
+    'enableHiddenPool' | 'hiddenPoolExtraCount' | 'hiddenPoolExtraRoles'
+  >,
+  roleId: RoleId,
+): boolean {
+  if ((roleCounts[roleId] ?? 0) > 0) return true;
+  if (!hostSettings.enableHiddenPool) return false;
+  const extraCount: 1 | 2 = hostSettings.hiddenPoolExtraCount === 2 ? 2 : 1;
+  const extras = (hostSettings.hiddenPoolExtraRoles ?? []).slice(0, extraCount);
+  return extras.includes(roleId);
 }
 
 export interface RoleValidationResult {
@@ -241,10 +386,17 @@ export function validateRoleConfig(
   roleCounts: RoleCounts,
   targetPlayerCount: number,
   preset: PresetId,
+  hostSettings?: Partial<
+    Pick<
+      HostSettings,
+      'enableWolfCub' | 'enableHiddenPool' | 'hiddenPoolExtraCount' | 'hiddenPoolExtraRoles'
+    >
+  >,
 ): RoleValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
   const total = sumRoleCounts(roleCounts);
+  const totalWolves = (roleCounts.WOLF ?? 0) + (roleCounts.WOLF_CUB ?? 0);
 
   if (targetPlayerCount < MIN_PLAYERS || targetPlayerCount > MAX_PLAYERS) {
     errors.push(`Số người chơi mục tiêu phải từ ${MIN_PLAYERS} đến ${MAX_PLAYERS}.`);
@@ -256,14 +408,27 @@ export function validateRoleConfig(
     );
   }
 
-  if (roleCounts.WOLF < 1) {
+  if ((roleCounts.WOLF ?? 0) < 1) {
     errors.push('Cần tối thiểu 1 Sói thường để bắt đầu ván đấu.');
   }
 
-  if (roleCounts.WOLF * 2 >= targetPlayerCount) {
+  if (totalWolves * 2 >= targetPlayerCount) {
     errors.push(
-      `Số Sói thường (${roleCounts.WOLF}) phải nhỏ hơn một nửa tổng số người (${targetPlayerCount / 2}) để tránh Sói thắng ngay khi chia bài.`,
+      `Tổng số Sói (${totalWolves} gồm Sói thường & Sói Con) phải nhỏ hơn một nửa tổng số người (${targetPlayerCount / 2}) để tránh Sói thắng ngay khi chia bài.`,
     );
+  }
+
+  if (hostSettings?.enableHiddenPool) {
+    if ((roleCounts.SEER ?? 0) < 1) {
+      errors.push('Bể Role ẩn cần ít nhất 1 Tiên Tri để khóa cố định vào ván.');
+    }
+    const extraCount = hostSettings.hiddenPoolExtraCount === 2 ? 2 : 1;
+    const extras = hostSettings.hiddenPoolExtraRoles ?? [];
+    if (extras.length !== extraCount) {
+      errors.push(`Bể Role ẩn cần chọn đủ ${extraCount} vai dự phòng.`);
+    } else if (extras.some((r) => !HIDDEN_POOL_CANDIDATES.includes(r))) {
+      errors.push('Vai dự phòng trong Bể Role ẩn không hợp lệ.');
+    }
   }
 
   // Smart balance warnings
@@ -273,7 +438,13 @@ export function validateRoleConfig(
     );
   }
 
-  const maxPossibleWolves = roleCounts.WOLF + roleCounts.CURSED_WOLF;
+  if ((roleCounts.WOLF_CUB ?? 0) > 0 && targetPlayerCount <= 8) {
+    warnings.push(
+      'Bàn 5–8 người bật Sói Con có thể kết thúc rất nhanh khi kích hoạt Đêm Cuồng Nộ (cắn 2 mục tiêu).',
+    );
+  }
+
+  const maxPossibleWolves = totalWolves + (roleCounts.CURSED_WOLF ?? 0);
   if (preset === 'CUSTOM' && roleCounts.CURSED_WOLF > 0 && maxPossibleWolves * 2 >= targetPlayerCount) {
     warnings.push(
       `Nếu toàn bộ ${roleCounts.CURSED_WOLF} Bán Sói hóa Sói, phe Sói sẽ đạt ${maxPossibleWolves}/${targetPlayerCount} người và áp đảo rất nhanh.`,
@@ -284,8 +455,8 @@ export function validateRoleConfig(
     if (roleCounts.SEER === 0) {
       warnings.push('Không có Tiên Tri: phe Dân sẽ thiếu thông tin soi bài ban đêm.');
     }
-    if (roleCounts.WOLF === 1 && targetPlayerCount >= 10) {
-      warnings.push('Chỉ có 1 Sói thường cho bàn đông ≥ 10 người sẽ rất bất lợi cho phe Sói.');
+    if (totalWolves === 1 && targetPlayerCount >= 10) {
+      warnings.push('Chỉ có 1 Sói cho bàn đông ≥ 10 người sẽ rất bất lợi cho phe Sói.');
     }
     const powerRoles = roleCounts.SEER + roleCounts.GUARD + roleCounts.HUNTER + roleCounts.WITCH;
     if (powerRoles >= Math.ceil(targetPlayerCount * 0.65)) {
@@ -318,5 +489,10 @@ export function createDefaultHostSettings(targetPlayerCount = 7): HostSettings {
     voteVisibility: 'PUBLIC',
     experienceMode: 'DISCORD',
     cafeVoiceEnabled: false,
+    enableWolfCub: suggestEnableWolfCub(targetPlayerCount),
+    enableDefensePhase: false,
+    enableHiddenPool: false,
+    hiddenPoolExtraCount: 1,
+    hiddenPoolExtraRoles: suggestHiddenPoolExtraRoles('STANDARD', 1),
   };
 }

@@ -53,6 +53,7 @@ export function buildMatchHistoryRecord(room: RoomDoc): MatchHistoryRecord {
     preset: room.preset,
     roleCounts: room.roleCounts,
     hostSettings: room.hostSettings,
+    hiddenUnusedRoles: room.hiddenUnusedRoles ?? [],
     winner: room.winner,
     winReason: room.winReason,
     rounds: room.round,

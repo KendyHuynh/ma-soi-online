@@ -76,14 +76,14 @@ describe('Role formulas and validation', () => {
 
   it('builds STANDARD preset accurately at key player counts', () => {
     const r7 = computePresetRoles('STANDARD', 7);
-    expect(r7).toMatchObject({ WOLF: 2, SEER: 1, GUARD: 1, HUNTER: 1, WITCH: 0, VILLAGER: 2 });
+    expect(r7).toMatchObject({ WOLF: 2, WOLF_CUB: 0, SEER: 1, GUARD: 1, HUNTER: 1, WITCH: 0, VILLAGER: 2 });
     expect(sumRoleCounts(r7)).toBe(7);
 
     const r5 = computePresetRoles('STANDARD', 5);
-    expect(r5).toMatchObject({ WOLF: 1, SEER: 1, GUARD: 1, HUNTER: 0, WITCH: 0, VILLAGER: 2 });
+    expect(r5).toMatchObject({ WOLF: 1, WOLF_CUB: 0, SEER: 1, GUARD: 1, HUNTER: 0, WITCH: 0, VILLAGER: 2 });
 
     const r12 = computePresetRoles('STANDARD', 12);
-    expect(r12).toMatchObject({ WOLF: 3, SEER: 1, GUARD: 1, HUNTER: 1, WITCH: 1, VILLAGER: 5 });
+    expect(r12).toMatchObject({ WOLF: 3, WOLF_CUB: 0, SEER: 1, GUARD: 1, HUNTER: 1, WITCH: 1, VILLAGER: 5 });
     expect(sumRoleCounts(r12)).toBe(12);
   });
 
@@ -99,6 +99,7 @@ describe('Role formulas and validation', () => {
     const r7 = computePresetRoles('CURSED', 7);
     expect(r7).toMatchObject({
       WOLF: 1,
+      WOLF_CUB: 0,
       CURSED_WOLF: 1,
       SEER: 1,
       GUARD: 1,
@@ -112,6 +113,7 @@ describe('Role formulas and validation', () => {
     const r7 = computePresetRoles('CHAOS', 7);
     expect(r7).toMatchObject({
       WOLF: 2,
+      WOLF_CUB: 0,
       SEER: 1,
       WITCH: 1,
       TANNER: 1,
@@ -152,19 +154,16 @@ describe('Night resolution & special role mechanics', () => {
       { uid: 'v2', name: 'Dân 2', role: 'VILLAGER' },
     ]);
 
-    // Before bite, Seer sees Cursed Wolf as VILLAGER
     expect(getSeerInspectionResult(room.players.c)).toBe('VILLAGER');
 
-    room.nightActions.step1 = { w: 'c', g: 'v1' };
+    room.nightActions.step1 = { w: { targets: ['c'] }, g: { targets: ['v1'] } };
     room = resolveNight1(room, 5000);
 
-    // No Witch => straight to morning, Cursed Wolf survives and transforms
     expect(room.players.c.alive).toBe(true);
     expect(room.players.c.wasBitten).toBe(true);
     expect(room.lastMorningSummary?.deadUids).toEqual([]);
     expect(room.lastMorningSummary?.cursedBittenUid).toBe('c');
 
-    // After bite, Seer sees Cursed Wolf as WOLF
     expect(getSeerInspectionResult(room.players.c)).toBe('WOLF');
   });
 
@@ -177,7 +176,7 @@ describe('Night resolution & special role mechanics', () => {
       { uid: 'v2', name: 'Dân 2', role: 'VILLAGER' },
     ]);
 
-    room.nightActions.step1 = { w: 'c', g: 'c' };
+    room.nightActions.step1 = { w: { targets: ['c'] }, g: { targets: ['c'] } };
     room = resolveNight1(room, 5000);
 
     expect(room.players.c.alive).toBe(true);
@@ -195,7 +194,7 @@ describe('Night resolution & special role mechanics', () => {
     ]);
 
     room.lastGuardTargetUid = 'v1';
-    room.nightActions.step1 = { w: 'v1', g: 'v1' };
+    room.nightActions.step1 = { w: { targets: ['v1'] }, g: { targets: ['v1'] } };
     room = resolveNight1(room, 5000);
 
     expect(room.players.v1.alive).toBe(false);
@@ -212,16 +211,14 @@ describe('Night resolution & special role mechanics', () => {
     ]);
 
     room.hostSettings.witchCanSelfSaveNight1 = false;
-    room.nightActions.step1 = { w: 'wi', g: 'v1' };
+    room.nightActions.step1 = { w: { targets: ['wi'] }, g: { targets: ['v1'] } };
     room = resolveNight1(room, 5000);
     expect(room.phase).toBe('NIGHT_2');
 
-    // Attempt forbidden self-save on Night 1 -> ignored, Witch dies
     room.nightActions.step2 = { wi: { type: 'SAVE', targetUid: 'wi' } };
     const afterSelfSave = resolveNight2(room, 6000);
     expect(afterSelfSave.players.wi.alive).toBe(false);
 
-    // Poison bypasses Guard protection
     room.nightActions.step2 = { wi: { type: 'POISON', targetUid: 'v1' } };
     const afterPoison = resolveNight2(room, 6000);
     expect(afterPoison.players.v1.alive).toBe(false);
@@ -239,7 +236,7 @@ describe('Night resolution & special role mechanics', () => {
 
     room.players.wi.alive = false;
     room.witchState = { hasSave: true, hasPoison: true };
-    room.nightActions.step1 = { w: 'v1' };
+    room.nightActions.step1 = { w: { targets: ['v1'] } };
     room = resolveNight1(room, 5000);
 
     expect(room.phase).toBe('NIGHT_2');
@@ -254,7 +251,7 @@ describe('Night resolution & special role mechanics', () => {
       { uid: 'v2', name: 'Dân 2', role: 'VILLAGER' },
     ]);
 
-    room.nightActions.step1 = { w: 'h' };
+    room.nightActions.step1 = { w: { targets: ['h'] } };
     room = resolveNight1(room, 5000);
     room.nightActions.step2 = { wi: { type: 'POISON', targetUid: 'v1' } };
     room = resolveNight2(room, 6000);
@@ -262,7 +259,6 @@ describe('Night resolution & special role mechanics', () => {
     expect(room.phase).toBe('HUNTER_SHOT');
     expect(room.hunterShot.activeHunterUid).toBe('h');
 
-    // Hunter shoots the last Wolf -> Villagers win!
     room.hunterShot.targetUid = 'w';
     room = resolveHunterShot(room, 7000);
     expect(room.players.w.alive).toBe(false);
@@ -280,7 +276,7 @@ describe('Day vote, Tanner, Tie, and Win conditions', () => {
       { uid: 'v2', name: 'Dân 2', role: 'VILLAGER' },
       { uid: 'v3', name: 'Dân 3', role: 'VILLAGER' },
     ]);
-    nightRoom.nightActions.step1 = { w: 't' };
+    nightRoom.nightActions.step1 = { w: { targets: ['t'] } };
     nightRoom = resolveNight1(nightRoom, 5000);
     expect(nightRoom.players.t.alive).toBe(false);
     expect(nightRoom.winner).toBeNull();
@@ -322,10 +318,8 @@ describe('Day vote, Tanner, Tie, and Win conditions', () => {
       { uid: 'c', name: 'Bán', role: 'CURSED_WOLF' },
       { uid: 't', name: 'Ngố', role: 'TANNER' },
     ]);
-    // 1 Wolf vs 2 others => game continues
     expect(checkWinCondition(room.players).winner).toBeNull();
 
-    // If Cursed Wolf gets bitten => 2 Wolves vs 1 Tanner => Wolves win
     room.players.c.wasBitten = true;
     expect(checkWinCondition(room.players).winner).toBe('WOLVES');
   });

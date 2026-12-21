@@ -180,63 +180,158 @@ export function RulesGuidePanel({
             ))}
           </div>
 
-          {/* Block 2: Active Roles Responsive Table */}
+          {/* Block 2: Active Roles Responsive Table (or Hidden Pool split) */}
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--moon)]">
-                2. Vai trò đang có trong ván
+                {guide.hiddenPool
+                  ? '2. Cơ cấu vai trò (Chế độ Bể Role ẩn)'
+                  : '2. Vai trò đang có trong ván'}
               </h4>
-              {presetId === 'CUSTOM' && guide.inactiveRoles.length > 0 && (
+              {!guide.hiddenPool && presetId === 'CUSTOM' && guide.inactiveRoles.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setShowZeroRoles((v) => !v)}
                   className="text-xs font-medium text-[var(--moon)] hover:underline"
                 >
-                  {showZeroRoles ? 'Ẩn vai đang = 0' : `Xem cả vai đang = 0 (${guide.inactiveRoles.length})`}
+                  {showZeroRoles
+                    ? 'Ẩn vai đang = 0'
+                    : `Xem cả vai đang = 0 (${guide.inactiveRoles.length})`}
                 </button>
               )}
             </div>
 
-            <div
-              tabIndex={0}
-              role="region"
-              aria-labelledby={tableCaptionId}
-              className="rules-table-wrapper"
-            >
-              <table className="rules-table">
-                <caption id={tableCaptionId} className="sr-only">
-                  Danh sách vai trò và chức năng cho bàn {targetPlayerCount} người
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Vai trò</th>
-                    <th scope="col">SL</th>
-                    <th scope="col">Phe</th>
-                    <th scope="col">Chức năng & Lưu ý đặc biệt</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayedRoles.map((row) => (
-                    <tr key={row.roleId} className={row.count === 0 ? 'opacity-55' : ''}>
-                      <th scope="row">{row.name}</th>
-                      <td data-label="Số lượng" className="font-mono-num font-semibold">
-                        {row.count}
-                      </td>
-                      <td data-label="Phe">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${row.badgeClass}`}
-                        >
-                          {row.factionLabel}
-                        </span>
-                      </td>
-                      <td data-label="Chức năng & Lưu ý" className="text-xs text-[var(--text-secondary)]">
-                        {row.note}
-                      </td>
+            {guide.hiddenPool ? (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold text-emerald-300">
+                    Vai chắc chắn có mặt
+                  </div>
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-labelledby={tableCaptionId}
+                    className="rules-table-wrapper"
+                  >
+                    <table className="rules-table">
+                      <caption id={tableCaptionId} className="sr-only">
+                        Các vai trò chắc chắn có mặt trong bàn {targetPlayerCount} người
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Vai trò</th>
+                          <th scope="col">SL</th>
+                          <th scope="col">Phe</th>
+                          <th scope="col">Chức năng & Lưu ý đặc biệt</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {guide.hiddenPool.lockedRoles.map((row) => (
+                          <tr key={row.roleId}>
+                            <th scope="row">{row.name}</th>
+                            <td data-label="Số lượng" className="font-mono-num font-semibold">
+                              {row.countLabel}
+                            </td>
+                            <td data-label="Phe">
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${row.badgeClass}`}
+                              >
+                                {row.factionLabel}
+                              </span>
+                            </td>
+                            <td data-label="Chức năng & Lưu ý" className="text-xs text-[var(--text-secondary)]">
+                              {row.note}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold text-amber-300">
+                    Bể vai có thể xuất hiện (+{guide.hiddenPool.extraCount} lá ẩn ngoài ván)
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Các vai dưới đây được trộn cùng {guide.hiddenPool.extraCount} lá dự phòng; đúng {guide.hiddenPool.extraCount} lá sẽ bị giấu ngoài ván cho tới khi kết thúc (chống mass claim).
+                  </p>
+                  <div className="rules-table-wrapper">
+                    <table className="rules-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Vai trò</th>
+                          <th scope="col">SL</th>
+                          <th scope="col">Phe</th>
+                          <th scope="col">Chức năng & Lưu ý đặc biệt</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {guide.hiddenPool.flexPoolRoles.map((row) => (
+                          <tr key={row.roleId}>
+                            <th scope="row">{row.name}</th>
+                            <td data-label="Số lượng" className="font-mono-num font-bold text-amber-300">
+                              ?
+                            </td>
+                            <td data-label="Phe">
+                              <span
+                                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${row.badgeClass}`}
+                              >
+                                {row.factionLabel}
+                              </span>
+                            </td>
+                            <td data-label="Chức năng & Lưu ý" className="text-xs text-[var(--text-secondary)]">
+                              {row.note}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby={tableCaptionId}
+                className="rules-table-wrapper"
+              >
+                <table className="rules-table">
+                  <caption id={tableCaptionId} className="sr-only">
+                    Danh sách vai trò và chức năng cho bàn {targetPlayerCount} người
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Vai trò</th>
+                      <th scope="col">SL</th>
+                      <th scope="col">Phe</th>
+                      <th scope="col">Chức năng & Lưu ý đặc biệt</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {displayedRoles.map((row) => (
+                      <tr key={row.roleId} className={row.count === 0 ? 'opacity-55' : ''}>
+                        <th scope="row">{row.name}</th>
+                        <td data-label="Số lượng" className="font-mono-num font-semibold">
+                          {row.countLabel}
+                        </td>
+                        <td data-label="Phe">
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${row.badgeClass}`}
+                          >
+                            {row.factionLabel}
+                          </span>
+                        </td>
+                        <td data-label="Chức năng & Lưu ý" className="text-xs text-[var(--text-secondary)]">
+                          {row.note}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Block 3: Dynamic Night & Morning Sequence */}

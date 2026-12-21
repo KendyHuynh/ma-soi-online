@@ -32,7 +32,9 @@ const PHASE_LABELS: Record<GamePhase, string> = {
   HUNTER_SHOT: 'Thợ Săn bắn trả',
   LAST_WORDS: 'Lời trăn trối',
   DISCUSSION: 'Thảo luận',
-  DAY_VOTE: 'Bỏ phiếu treo cổ',
+  DAY_VOTE: 'Bỏ phiếu',
+  DEFENSE: 'Biện hộ',
+  TRIAL_VOTE: 'Phán quyết',
   GAME_OVER: 'Kết thúc ván',
 };
 

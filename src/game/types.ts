@@ -1,5 +1,6 @@
 export type RoleId =
   | 'WOLF'
+  | 'WOLF_CUB'
   | 'CURSED_WOLF'
   | 'SEER'
   | 'GUARD'
@@ -21,6 +22,8 @@ export type GamePhase =
   | 'LAST_WORDS'
   | 'DISCUSSION'
   | 'DAY_VOTE'
+  | 'DEFENSE'
+  | 'TRIAL_VOTE'
   | 'GAME_OVER';
 
 export type WinnerFaction = 'VILLAGERS' | 'WOLVES' | 'TANNER' | null;
@@ -33,6 +36,8 @@ export type ExperienceMode = 'DISCORD' | 'CAFE';
 
 export type TransportMode = 'FIRESTORE' | 'LOCAL';
 
+export type TrialVoteChoice = 'GUILTY' | 'INNOCENT';
+
 export interface HostSettings {
   discussionMinutes: number; // 2..10
   lastWordsSeconds: 0 | 10 | 15 | 20;
@@ -40,6 +45,12 @@ export interface HostSettings {
   voteVisibility: VoteVisibility;
   experienceMode: ExperienceMode;
   cafeVoiceEnabled: boolean;
+  // Section 9: Advanced balance options
+  enableWolfCub: boolean;
+  enableDefensePhase: boolean;
+  enableHiddenPool: boolean;
+  hiddenPoolExtraCount: 1 | 2;
+  hiddenPoolExtraRoles: RoleId[];
 }
 
 export interface PlayerState {
@@ -55,6 +66,11 @@ export interface PlayerState {
   deathCause: DeathCause | null;
 }
 
+export interface NightStep1Action {
+  /** 1 target normally; up to 2 unique targets for Wolves during Rage Night */
+  targets: string[];
+}
+
 export interface WitchAction {
   type: 'SAVE' | 'POISON' | 'NONE';
   targetUid: string | null;
@@ -67,12 +83,12 @@ export interface SeerResult {
 }
 
 export interface NightActions {
-  /** uid -> targetUid (for WOLF, CURSED_WOLF bitten, GUARD, SEER) */
-  step1: Record<string, string>;
+  /** uid -> { targets } (for WOLF, WOLF_CUB, CURSED_WOLF bitten, GUARD, SEER) */
+  step1: Record<string, NightStep1Action>;
   /** uid -> witch action */
   step2: Record<string, WitchAction>;
-  /** Resolved target chosen by wolves at end of NIGHT_1 */
-  wolfResolvedTarget: string | null;
+  /** Resolved targets chosen by wolves at end of NIGHT_1 (0, 1, or 2 targets) */
+  wolfResolvedTargets: string[];
   /** Latest inspection result per Seer uid so F5 preserves result */
   seerResults: Record<string, SeerResult>;
 }
@@ -130,6 +146,10 @@ export interface RoomDoc {
   lastGuardTargetUid: string | null;
   hunterShot: HunterShotState;
 
+  // Section 9: Wolf Cub rage flags
+  wolfDoubleKillNextNight: boolean;
+  doubleKillActiveThisNight: boolean;
+
   lastMorningSummary: MorningSummary | null;
   lastWordsUids: string[];
   lastWordsNextContext: 'DISCUSSION' | 'NEXT_NIGHT' | null;
@@ -137,6 +157,13 @@ export interface RoomDoc {
 
   dayVotes: Record<string, string>; // voterUid -> targetUid | 'SKIP'
   readyToVote: Record<string, boolean>;
+
+  // Section 9: Two-round voting & Defense phase
+  accusedUid: string | null;
+  trialVotes: Record<string, TrialVoteChoice>;
+
+  // Section 9: Hidden pool roles kept out of the match until GAME_OVER
+  hiddenUnusedRoles: RoleId[];
 
   winner: WinnerFaction;
   winReason: string | null;
@@ -151,6 +178,7 @@ export interface MatchHistoryRecord {
   preset: PresetId;
   roleCounts: RoleCounts;
   hostSettings: HostSettings;
+  hiddenUnusedRoles: RoleId[];
   winner: WinnerFaction;
   winReason: string | null;
   rounds: number;

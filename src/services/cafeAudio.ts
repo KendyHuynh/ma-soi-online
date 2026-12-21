@@ -451,7 +451,23 @@ export function buildNonNightPhaseAnnouncement(
     case 'DAY_VOTE':
       return {
         sound: 'VOTE_BELL',
-        speech: 'Hết giờ thảo luận. Mời cả làng bỏ phiếu treo cổ.',
+        speech: room.hostSettings.enableDefensePhase
+          ? 'Hết giờ thảo luận. Mời cả làng bỏ phiếu vòng một để đề cử nghi phạm.'
+          : 'Hết giờ thảo luận. Mời cả làng bỏ phiếu treo cổ.',
+      };
+    case 'DEFENSE': {
+      const accusedName = room.accusedUid
+        ? room.players[room.accusedUid]?.name ?? 'người bị đề cử'
+        : 'người bị đề cử';
+      return {
+        sound: 'HUNTER_ALERT',
+        speech: `Người bị đề cử là ${accusedName}. Mời ${accusedName} biện hộ trong ba mươi giây.`,
+      };
+    }
+    case 'TRIAL_VOTE':
+      return {
+        sound: 'VOTE_BELL',
+        speech: 'Hết giờ biện hộ. Mời cả làng bỏ phiếu phán quyết Treo cổ hoặc Tha.',
       };
     case 'GAME_OVER': {
       const winText =

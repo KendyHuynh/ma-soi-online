@@ -52,7 +52,7 @@ describe('Dynamic rules guide', () => {
     custom.VILLAGER = 14;
     const guide20 = buildDynamicRulesGuide(20, custom, createDefaultHostSettings(20), 'CUSTOM');
     expect(guide20.activeRoles).toHaveLength(3);
-    expect(guide20.inactiveRoles).toHaveLength(5);
+    expect(guide20.inactiveRoles).toHaveLength(6);
     expect(guide20.winConditions.wolvesExample).toContain('5 Sói – 5 người phe khác');
   });
 });

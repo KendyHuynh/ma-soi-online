@@ -22,7 +22,11 @@ import {
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  canEnableWolfCubForPreset,
   computePresetRoles,
+  couldRoleAppearInMatch,
+  suggestEnableWolfCub,
+  suggestHiddenPoolExtraRoles,
   validateRoleConfig,
 } from '../game/roles';
 import type {
@@ -33,6 +37,7 @@ import type {
   RoomDoc,
   SeerResult,
   TransportMode,
+  TrialVoteChoice,
   WitchAction,
 } from '../game/types';
 import { ensureAnonymousAuth, getFirebaseServices } from './firebase';
@@ -74,13 +79,14 @@ export interface RoomTransport {
   submitNight1Action(
     roomCode: string,
     uid: string,
-    targetUid: string,
+    targets: string[],
     seerResult?: SeerResult,
   ): Promise<void>;
   submitWitchAction(roomCode: string, uid: string, action: WitchAction): Promise<void>;
   submitHunterShot(roomCode: string, uid: string, targetUid: string): Promise<void>;
   markReadyToVote(roomCode: string, uid: string): Promise<void>;
   submitDayVote(roomCode: string, uid: string, targetUid: string): Promise<void>;
+  submitTrialVote(roomCode: string, uid: string, choice: TrialVoteChoice): Promise<void>;
 }
 
 function assertValidName(raw: string): string {
@@ -115,20 +121,72 @@ function applyLobbyConfigPatch(room: RoomDoc, actorUid: string, patch: LobbyConf
   }
 
   const nextPreset: PresetId = patch.preset ?? room.preset;
-  let nextRoleCounts: RoleCounts = patch.roleCounts
-    ? { ...patch.roleCounts }
-    : { ...room.roleCounts };
-
-  if (nextPreset !== 'CUSTOM' && (patch.preset !== undefined || patch.targetPlayerCount !== undefined)) {
-    nextRoleCounts = computePresetRoles(nextPreset, nextCount);
-  }
-
   const nextSettings: HostSettings = {
     ...room.hostSettings,
     ...patch.hostSettings,
   };
   if (nextSettings.discussionMinutes < 2) nextSettings.discussionMinutes = 2;
   if (nextSettings.discussionMinutes > 10) nextSettings.discussionMinutes = 10;
+
+  // Auto-suggest Wolf Cub when player count changes and user didn't explicitly toggle enableWolfCub
+  if (
+    typeof patch.targetPlayerCount === 'number' &&
+    patch.hostSettings?.enableWolfCub === undefined &&
+    nextPreset !== 'CUSTOM'
+  ) {
+    nextSettings.enableWolfCub = suggestEnableWolfCub(nextCount);
+  }
+
+  // Clamp enableWolfCub off if non-custom preset has < 2 base regular wolves
+  if (nextPreset !== 'CUSTOM') {
+    if (!canEnableWolfCubForPreset(nextPreset, nextCount)) {
+      nextSettings.enableWolfCub = false;
+    }
+  }
+
+  // Keep hiddenPoolExtraRoles synchronized with preset & extraCount
+  const nextExtraCount: 1 | 2 = nextSettings.hiddenPoolExtraCount === 2 ? 2 : 1;
+  nextSettings.hiddenPoolExtraCount = nextExtraCount;
+
+  if (patch.hostSettings?.hiddenPoolExtraRoles !== undefined) {
+    nextSettings.hiddenPoolExtraRoles = patch.hostSettings.hiddenPoolExtraRoles.slice(
+      0,
+      nextExtraCount,
+    );
+  } else if (patch.preset !== undefined) {
+    nextSettings.hiddenPoolExtraRoles = suggestHiddenPoolExtraRoles(nextPreset, nextExtraCount);
+  } else if (patch.hostSettings?.hiddenPoolExtraCount !== undefined) {
+    const current = nextSettings.hiddenPoolExtraRoles ?? [];
+    if (current.length > nextExtraCount) {
+      nextSettings.hiddenPoolExtraRoles = current.slice(0, nextExtraCount);
+    } else if (current.length < nextExtraCount) {
+      const defaults = suggestHiddenPoolExtraRoles(nextPreset, nextExtraCount);
+      const merged = [...current];
+      for (const candidate of defaults) {
+        if (merged.length >= nextExtraCount) break;
+        merged.push(candidate);
+      }
+      nextSettings.hiddenPoolExtraRoles = merged.slice(0, nextExtraCount);
+    }
+  }
+
+  let nextRoleCounts: RoleCounts = patch.roleCounts
+    ? { ...patch.roleCounts }
+    : { ...room.roleCounts };
+
+  if (nextPreset === 'CUSTOM') {
+    nextSettings.enableWolfCub = (nextRoleCounts.WOLF_CUB ?? 0) > 0;
+  } else if (
+    patch.preset !== undefined ||
+    patch.targetPlayerCount !== undefined ||
+    patch.hostSettings?.enableWolfCub !== undefined
+  ) {
+    nextRoleCounts = computePresetRoles(nextPreset, nextCount, {
+      enableWolfCub: nextSettings.enableWolfCub,
+    });
+  }
+
+  const hasPotentialWitch = couldRoleAppearInMatch(nextRoleCounts, nextSettings, 'WITCH');
 
   return {
     ...room,
@@ -137,8 +195,8 @@ function applyLobbyConfigPatch(room: RoomDoc, actorUid: string, patch: LobbyConf
     roleCounts: nextRoleCounts,
     hostSettings: nextSettings,
     witchState: {
-      hasSave: nextRoleCounts.WITCH > 0,
-      hasPoison: nextRoleCounts.WITCH > 0,
+      hasSave: hasPotentialWitch,
+      hasPoison: hasPotentialWitch,
     },
     stateVersion: room.stateVersion + 1,
   };
@@ -205,7 +263,12 @@ function assertCanStartGame(room: RoomDoc, hostUid: string): void {
       `Phòng đang có ${playerCount}/${room.targetPlayerCount} người. Hãy đợi thêm, điền Bot hoặc bấm "Khớp theo số người hiện có".`,
     );
   }
-  const validation = validateRoleConfig(room.roleCounts, room.targetPlayerCount, room.preset);
+  const validation = validateRoleConfig(
+    room.roleCounts,
+    room.targetPlayerCount,
+    room.preset,
+    room.hostSettings,
+  );
   if (!validation.valid) {
     throw new Error(validation.errors[0] ?? 'Cấu hình vai trò chưa hợp lệ.');
   }
@@ -401,12 +464,13 @@ export class FirestoreRoomTransport implements RoomTransport {
   async submitNight1Action(
     roomCode: string,
     uid: string,
-    targetUid: string,
+    targets: string[],
     seerResult?: SeerResult,
   ): Promise<void> {
     const { db } = getFirebaseServices();
+    const uniqueTargets = Array.from(new Set(targets)).slice(0, 2);
     const updates: Record<string, unknown> = {
-      [`nightActions.step1.${uid}`]: targetUid,
+      [`nightActions.step1.${uid}`]: { targets: uniqueTargets },
     };
     if (seerResult) {
       updates[`nightActions.seerResults.${uid}`] = seerResult;
@@ -439,6 +503,13 @@ export class FirestoreRoomTransport implements RoomTransport {
     const { db } = getFirebaseServices();
     await updateDoc(doc(db, 'rooms', roomCode), {
       [`dayVotes.${uid}`]: targetUid,
+    });
+  }
+
+  async submitTrialVote(roomCode: string, uid: string, choice: TrialVoteChoice): Promise<void> {
+    const { db } = getFirebaseServices();
+    await updateDoc(doc(db, 'rooms', roomCode), {
+      [`trialVotes.${uid}`]: choice,
     });
   }
 }
@@ -603,7 +674,13 @@ export class LocalRoomTransport implements RoomTransport {
     if (expectedStateVersion !== undefined && room.stateVersion !== expectedStateVersion) {
       return false;
     }
-    if (options.force && room.hostUid !== actorUid) return false;
+    if (
+      options.force &&
+      room.hostUid !== actorUid &&
+      !(room.phase === 'DEFENSE' && room.accusedUid === actorUid)
+    ) {
+      return false;
+    }
     this.writeRoom(advanceRoomPhase(room, Date.now()));
     return true;
   }
@@ -624,17 +701,19 @@ export class LocalRoomTransport implements RoomTransport {
   async submitNight1Action(
     roomCode: string,
     uid: string,
-    targetUid: string,
+    targets: string[],
     seerResult?: SeerResult,
   ): Promise<void> {
     const room = this.readRoom(roomCode);
     if (!room) return;
+    const uniqueTargets = Array.from(new Set(targets)).slice(0, 2);
+    const primaryTarget = uniqueTargets[0];
     const computedSeerResult =
       seerResult ??
-      (room.players[uid]?.role === 'SEER' && room.players[targetUid]
+      (room.players[uid]?.role === 'SEER' && primaryTarget && room.players[primaryTarget]
         ? {
-            targetUid,
-            result: getSeerInspectionResult(room.players[targetUid]),
+            targetUid: primaryTarget,
+            result: getSeerInspectionResult(room.players[primaryTarget]),
             round: room.round,
           }
         : undefined);
@@ -642,7 +721,7 @@ export class LocalRoomTransport implements RoomTransport {
       ...room,
       nightActions: {
         ...room.nightActions,
-        step1: { ...room.nightActions.step1, [uid]: targetUid },
+        step1: { ...room.nightActions.step1, [uid]: { targets: uniqueTargets } },
         seerResults: computedSeerResult
           ? { ...room.nightActions.seerResults, [uid]: computedSeerResult }
           : room.nightActions.seerResults,
@@ -681,6 +760,12 @@ export class LocalRoomTransport implements RoomTransport {
     const room = this.readRoom(roomCode);
     if (!room) return;
     this.writeRoom({ ...room, dayVotes: { ...room.dayVotes, [uid]: targetUid } });
+  }
+
+  async submitTrialVote(roomCode: string, uid: string, choice: TrialVoteChoice): Promise<void> {
+    const room = this.readRoom(roomCode);
+    if (!room) return;
+    this.writeRoom({ ...room, trialVotes: { ...room.trialVotes, [uid]: choice } });
   }
 }
 

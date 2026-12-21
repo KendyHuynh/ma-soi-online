@@ -1,4 +1,5 @@
-import type { RoleCounts, RoomDoc } from './types';
+import { couldRoleAppearInMatch } from './roles';
+import type { HostSettings, RoleCounts, RoomDoc } from './types';
 
 export type CafeSoundEffect =
   | 'NIGHT_FALL'
@@ -35,13 +36,30 @@ export interface ActiveCafeNightCue {
 
 export const CAFE_NIGHT_2_DURATION_MS = 22_000;
 
+type HiddenPoolSettings = Pick<
+  HostSettings,
+  'enableHiddenPool' | 'hiddenPoolExtraCount' | 'hiddenPoolExtraRoles'
+>;
+
+function hasRoleForCafeSchedule(
+  roleCounts: RoleCounts,
+  roleId: 'GUARD' | 'SEER',
+  hostSettings?: HiddenPoolSettings,
+): boolean {
+  if (hostSettings) {
+    return couldRoleAppearInMatch(roleCounts, hostSettings, roleId);
+  }
+  return (roleCounts[roleId] ?? 0) > 0;
+}
+
 /**
- * Deterministic night wake-up sequence derived purely from roleCounts
- * (preserves Anti-leak even when special roles have already died).
+ * Deterministic night wake-up sequence derived purely from roleCounts & hidden pool config
+ * (preserves Anti-leak even when special roles have died or were hidden out of the match).
  */
 export function getCafeNight1Schedule(
   roleCounts: RoleCounts,
   round: number,
+  hostSettings?: HiddenPoolSettings,
 ): CafeNightSlot[] {
   const slots: CafeNightSlot[] = [];
   let cursor = 0;
@@ -57,8 +75,8 @@ export function getCafeNight1Schedule(
   });
   cursor += 4_000;
 
-  // 2. Guard (if in game)
-  if ((roleCounts.GUARD ?? 0) > 0) {
+  // 2. Guard (if guaranteed or possible in Hidden Pool)
+  if (hasRoleForCafeSchedule(roleCounts, 'GUARD', hostSettings)) {
     const durationMs = 12_000;
     slots.push({
       id: 'GUARD',
@@ -89,8 +107,8 @@ export function getCafeNight1Schedule(
     cursor += durationMs;
   }
 
-  // 4. Seer (if in game)
-  if ((roleCounts.SEER ?? 0) > 0) {
+  // 4. Seer (if guaranteed or possible in Hidden Pool)
+  if (hasRoleForCafeSchedule(roleCounts, 'SEER', hostSettings)) {
     const durationMs = 12_000;
     slots.push({
       id: 'SEER',
@@ -107,8 +125,11 @@ export function getCafeNight1Schedule(
   return slots;
 }
 
-export function getCafeNight1DurationMs(roleCounts: RoleCounts): number {
-  const slots = getCafeNight1Schedule(roleCounts, 1);
+export function getCafeNight1DurationMs(
+  roleCounts: RoleCounts,
+  hostSettings?: HiddenPoolSettings,
+): number {
+  const slots = getCafeNight1Schedule(roleCounts, 1, hostSettings);
   return slots.reduce((sum, s) => sum + s.durationMs, 0);
 }
 
@@ -133,7 +154,7 @@ export function getActiveCafeNightCue(
   if (room.hostSettings.experienceMode !== 'CAFE') return null;
 
   if (room.phase === 'NIGHT_1') {
-    const slots = getCafeNight1Schedule(room.roleCounts, room.round);
+    const slots = getCafeNight1Schedule(room.roleCounts, room.round, room.hostSettings);
     const elapsed = Math.max(0, now - room.phaseStartedAt);
     const slot =
       slots.find((s) => elapsed >= s.startOffsetMs && elapsed < s.startOffsetMs + s.durationMs) ??
@@ -168,10 +189,13 @@ export function getActiveCafeNightCue(
   return null;
 }
 
-export function getCafeNight1OrderLabels(roleCounts: RoleCounts): string[] {
+export function getCafeNight1OrderLabels(
+  roleCounts: RoleCounts,
+  hostSettings?: HiddenPoolSettings,
+): string[] {
   const labels: string[] = [];
-  if ((roleCounts.GUARD ?? 0) > 0) labels.push('Bảo Vệ');
+  if (hasRoleForCafeSchedule(roleCounts, 'GUARD', hostSettings)) labels.push('Bảo Vệ');
   labels.push('Ma Sói');
-  if ((roleCounts.SEER ?? 0) > 0) labels.push('Tiên Tri');
+  if (hasRoleForCafeSchedule(roleCounts, 'SEER', hostSettings)) labels.push('Tiên Tri');
   return labels;
 }

@@ -11,12 +11,16 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import {
+  HIDDEN_POOL_CANDIDATES,
   MAX_PLAYERS,
   MIN_PLAYERS,
   PRESET_META,
   ROLE_META,
   ROLE_ORDER,
+  canEnableWolfCubForPreset,
+  couldRoleAppearInMatch,
   suggestDiscussionMinutes,
+  suggestEnableWolfCub,
   validateRoleConfig,
 } from '../game/roles';
 import type { HostSettings, PresetId, RoleCounts, RoleId, RoomDoc } from '../game/types';
@@ -79,9 +83,20 @@ export function LobbyView({
     room.roleCounts,
     room.targetPlayerCount,
     room.preset,
+    room.hostSettings,
   );
   const canStart = isHost && joinedCount === room.targetPlayerCount && validation.valid;
   const suggestedMins = suggestDiscussionMinutes(room.targetPlayerCount);
+  const canToggleWolfCub =
+    room.preset === 'CUSTOM'
+      ? false
+      : canEnableWolfCubForPreset(room.preset, room.targetPlayerCount);
+  const wolfCubSuggested = suggestEnableWolfCub(room.targetPlayerCount);
+  const hasPotentialWitch = couldRoleAppearInMatch(
+    room.roleCounts,
+    room.hostSettings,
+    'WITCH',
+  );
 
   const runSafe = async (fn: () => Promise<void>) => {
     setActionError(null);
@@ -490,8 +505,8 @@ export function LobbyView({
             </div>
           </div>
 
-          {/* Witch self-save toggle (only visible if Witch is in the game) */}
-          {room.roleCounts.WITCH > 0 && (
+          {/* Witch self-save toggle (visible if Witch is guaranteed or possible in Hidden Pool) */}
+          {hasPotentialWitch && (
             <div className="space-y-1.5 sm:col-span-2">
               <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[#0e131e] px-3 py-2.5 cursor-pointer">
                 <div>
@@ -514,6 +529,174 @@ export function LobbyView({
               </label>
             </div>
           )}
+
+          {/* Section 9: Advanced Balance Options */}
+          <div className="sm:col-span-2 pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--moon)]">
+              Tùy chọn cân bằng nâng cao
+            </h3>
+
+            {/* 9.1 Wolf Cub */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[#0e131e] px-3 py-2.5 space-y-1.5">
+              <label
+                className={`flex items-start justify-between gap-3 ${
+                  isHost && canToggleWolfCub ? 'cursor-pointer' : 'cursor-default'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-[var(--text-primary)]">
+                      Sói Con (Đêm Cuồng Nộ)
+                    </span>
+                    <span className="rounded-md border border-[var(--border-strong)] bg-[#141d2e] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                      Gợi ý: {wolfCubSuggested ? 'Bật (9+ người)' : 'Tắt (5–8 người)'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    {room.preset === 'CUSTOM'
+                      ? 'Ở chế độ Tùy chỉnh, hãy tăng/giảm vai Sói Con trực tiếp ở danh sách vai trò phía trên.'
+                      : !canToggleWolfCub
+                        ? 'Tạm khóa: cần tối thiểu 2 Sói thường trong bộ bài gốc để thay 1 con bằng Sói Con.'
+                        : 'Thay 1 Sói thường bằng 1 Sói Con. Khi Sói Con chết, đêm kế tiếp đàn Sói được cắn tối đa 2 người.'}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost || busy || !canToggleWolfCub}
+                  checked={room.hostSettings.enableWolfCub}
+                  onChange={(e) => handleSettingChange({ enableWolfCub: e.target.checked })}
+                  className="h-5 w-5 shrink-0 accent-rose-400 mt-0.5 disabled:opacity-40"
+                />
+              </label>
+
+              {room.roleCounts.WOLF_CUB > 0 && room.targetPlayerCount <= 8 && (
+                <p className="text-[11px] text-amber-300 bg-amber-950/35 border border-amber-700/45 rounded-lg px-2.5 py-1.5">
+                  Lưu ý: Bàn 5–8 người bật Sói Con có thể kết thúc nhanh nếu kích hoạt Đêm Cuồng Nộ.
+                </p>
+              )}
+            </div>
+
+            {/* 9.2 Two-round Voting & Defense Phase */}
+            <label className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[#0e131e] px-3 py-2.5 cursor-pointer">
+              <div className="min-w-0">
+                <div className="font-medium text-[var(--text-primary)]">
+                  Bỏ phiếu 2 vòng & Pha Biện hộ (30 giây)
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                  Đề cử nghi phạm → Biện hộ 30s → Phán quyết Treo cổ / Tha (trừ người bị đề cử). Chỉ treo cổ khi phiếu Treo cổ &gt; Tha.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={!isHost || busy}
+                checked={room.hostSettings.enableDefensePhase}
+                onChange={(e) =>
+                  handleSettingChange({ enableDefensePhase: e.target.checked })
+                }
+                className="h-5 w-5 shrink-0 accent-amber-400 mt-0.5"
+              />
+            </label>
+
+            {/* 9.3 Hidden Role Pool */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[#0e131e] px-3 py-2.5 space-y-2.5">
+              <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div className="min-w-0">
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Bể Role ẩn (Giấu 1–2 vai chống mass claim)
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] leading-snug mt-0.5">
+                    Khóa cứng toàn bộ Sói (+ Sói Con) &amp; 1 Tiên Tri. Trộn các vai còn lại với 1–2 vai dự phòng rồi giấu phần dư tới cuối ván.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={!isHost || busy}
+                  checked={room.hostSettings.enableHiddenPool}
+                  onChange={(e) =>
+                    handleSettingChange({ enableHiddenPool: e.target.checked })
+                  }
+                  className="h-5 w-5 shrink-0 accent-sky-400 mt-0.5"
+                />
+              </label>
+
+              {room.hostSettings.enableHiddenPool && (
+                <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      Số lá giấu ngoài ván:
+                    </span>
+                    <div className="flex gap-1.5">
+                      {([1, 2] as const).map((cnt) => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          disabled={!isHost || busy}
+                          onClick={() => handleSettingChange({ hiddenPoolExtraCount: cnt })}
+                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                            room.hostSettings.hiddenPoolExtraCount === cnt
+                              ? 'border-sky-500 bg-sky-950/50 text-sky-200'
+                              : 'border-[var(--border-subtle)] bg-[#0f1420] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {cnt} lá ẩn
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] text-[var(--text-secondary)] block">
+                      Vai dự phòng thêm vào bể ({room.hostSettings.hiddenPoolExtraRoles.length}/{room.hostSettings.hiddenPoolExtraCount} lá):
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HIDDEN_POOL_CANDIDATES.map((roleId) => {
+                        const selectedCount = room.hostSettings.hiddenPoolExtraRoles.filter(
+                          (r) => r === roleId,
+                        ).length;
+                        const meta = ROLE_META[roleId];
+                        return (
+                          <button
+                            key={roleId}
+                            type="button"
+                            disabled={!isHost || busy}
+                            onClick={() => {
+                              const targetLen = room.hostSettings.hiddenPoolExtraCount;
+                              const current = [...room.hostSettings.hiddenPoolExtraRoles];
+                              if (targetLen === 1) {
+                                handleSettingChange({ hiddenPoolExtraRoles: [roleId] });
+                                return;
+                              }
+                              const existingIdx = current.indexOf(roleId);
+                              if (existingIdx >= 0 && current.length >= targetLen) {
+                                current.splice(existingIdx, 1);
+                              } else {
+                                if (current.length >= targetLen) current.shift();
+                                current.push(roleId);
+                              }
+                              handleSettingChange({ hiddenPoolExtraRoles: current });
+                            }}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              selectedCount > 0
+                                ? 'border-sky-500 bg-sky-950/45 text-sky-100'
+                                : 'border-[var(--border-subtle)] bg-[#0f1420] text-[var(--text-muted)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            {meta.shortName}
+                            {selectedCount > 1 ? ` ×${selectedCount}` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {room.roleCounts.SEER < 1 && (
+                      <p className="text-[11px] text-red-300">
+                        Cần tối thiểu 1 Tiên Tri trong bộ vai để bật Bể Role ẩn.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
 
           {/* Cafe Narrator & Soundboard Panel */}
           {room.hostSettings.experienceMode === 'CAFE' && (

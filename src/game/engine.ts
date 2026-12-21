@@ -4,7 +4,9 @@ import {
 } from './cafeSchedule';
 import {
   MAX_HISTORY_ENTRIES,
+  computeHiddenPoolBreakdown,
   computePresetRoles,
+  couldRoleAppearInMatch,
   createDefaultHostSettings,
   wolfTotal,
 } from './roles';
@@ -16,6 +18,7 @@ import type {
   PlayerState,
   PresetId,
   RoleCounts,
+  RoleId,
   RoomDoc,
   WinnerFaction,
 } from './types';
@@ -26,6 +29,8 @@ export const PHASE_DURATION_MS = {
   NIGHT_2: 20_000,
   HUNTER_SHOT: 20_000,
   DAY_VOTE: 35_000,
+  DEFENSE: 30_000,
+  TRIAL_VOTE: 25_000,
 } as const;
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -48,7 +53,11 @@ export function normalizePlayerName(raw: string): string {
 }
 
 export function isWolfTeam(player: Pick<PlayerState, 'role' | 'wasBitten'>): boolean {
-  return player.role === 'WOLF' || (player.role === 'CURSED_WOLF' && player.wasBitten);
+  return (
+    player.role === 'WOLF' ||
+    player.role === 'WOLF_CUB' ||
+    (player.role === 'CURSED_WOLF' && player.wasBitten)
+  );
 }
 
 export function getSeerInspectionResult(
@@ -76,7 +85,7 @@ export function checkWinCondition(
   if (aliveWolves === 0) {
     return {
       winner: 'VILLAGERS',
-      reason: 'Toàn bộ Ma Sói (kể cả Bán Sói đã hóa Sói) đã bị loại. Phe Dân chiến thắng!',
+      reason: 'Toàn bộ Ma Sói (kể cả Sói Con và Bán Sói đã hóa Sói) đã bị loại. Phe Dân chiến thắng!',
     };
   }
 
@@ -102,15 +111,18 @@ export function createInitialRoom(params: {
   const now = params.now ?? Date.now();
   const targetPlayerCount = params.targetPlayerCount ?? 7;
   const preset: PresetId = params.preset ?? 'STANDARD';
-  const roleCounts: RoleCounts =
-    preset === 'CUSTOM'
-      ? computePresetRoles('STANDARD', targetPlayerCount)
-      : computePresetRoles(preset, targetPlayerCount);
-
   const hostSettings: HostSettings = {
     ...createDefaultHostSettings(targetPlayerCount),
     ...params.hostSettings,
   };
+  const roleCounts: RoleCounts =
+    preset === 'CUSTOM'
+      ? computePresetRoles('STANDARD', targetPlayerCount, {
+          enableWolfCub: hostSettings.enableWolfCub,
+        })
+      : computePresetRoles(preset, targetPlayerCount, {
+          enableWolfCub: hostSettings.enableWolfCub,
+        });
 
   const hostPlayer: PlayerState = {
     uid: params.hostUid,
@@ -124,6 +136,8 @@ export function createInitialRoom(params: {
     deathRound: null,
     deathCause: null,
   };
+
+  const hasPotentialWitch = couldRoleAppearInMatch(roleCounts, hostSettings, 'WITCH');
 
   return {
     roomCode: params.roomCode.toUpperCase(),
@@ -147,12 +161,12 @@ export function createInitialRoom(params: {
     nightActions: {
       step1: {},
       step2: {},
-      wolfResolvedTarget: null,
+      wolfResolvedTargets: [],
       seerResults: {},
     },
     witchState: {
-      hasSave: roleCounts.WITCH > 0,
-      hasPoison: roleCounts.WITCH > 0,
+      hasSave: hasPotentialWitch,
+      hasPoison: hasPotentialWitch,
     },
     lastGuardTargetUid: null,
     hunterShot: {
@@ -162,6 +176,9 @@ export function createInitialRoom(params: {
       returnContext: null,
     },
 
+    wolfDoubleKillNextNight: false,
+    doubleKillActiveThisNight: false,
+
     lastMorningSummary: null,
     lastWordsUids: [],
     lastWordsNextContext: null,
@@ -169,6 +186,11 @@ export function createInitialRoom(params: {
 
     dayVotes: {},
     readyToVote: {},
+
+    accusedUid: null,
+    trialVotes: {},
+
+    hiddenUnusedRoles: [],
 
     winner: null,
     winReason: null,
@@ -242,12 +264,19 @@ function setPhase(room: RoomDoc, phase: GamePhase, now: number, durationMs: numb
   room.stateVersion += 1;
 }
 
+/**
+ * Kills a player. Never reveals WOLF_CUB publicly, but flags next night as Rage Night
+ * regardless of cause (lynch, witch poison, hunter shot).
+ */
 function killPlayer(room: RoomDoc, uid: string, cause: DeathCause): boolean {
   const player = room.players[uid];
   if (!player || !player.alive) return false;
   player.alive = false;
   player.deathRound = room.round;
   player.deathCause = cause;
+  if (player.role === 'WOLF_CUB') {
+    room.wolfDoubleKillNextNight = true;
+  }
   return true;
 }
 
@@ -286,10 +315,21 @@ export function assignRolesAndStart(
   const room = cloneRoom(inputRoom);
   const playerIds = Object.keys(room.players);
 
-  const deck: PlayerState['role'][] = [];
-  for (const [roleId, count] of Object.entries(room.roleCounts)) {
-    for (let i = 0; i < count; i += 1) {
-      deck.push(roleId as PlayerState['role']);
+  let deck: RoleId[] = [];
+  let hiddenUnusedRoles: RoleId[] = [];
+
+  if (room.hostSettings.enableHiddenPool) {
+    const breakdown = computeHiddenPoolBreakdown(room.roleCounts, room.hostSettings);
+    const shuffledFlex = shuffle(breakdown.flexPoolRoles, rng);
+    const flexNeeded = Math.max(0, playerIds.length - breakdown.lockedRoles.length);
+    const dealtFlex = shuffledFlex.slice(0, flexNeeded);
+    hiddenUnusedRoles = shuffledFlex.slice(flexNeeded);
+    deck = [...breakdown.lockedRoles, ...dealtFlex];
+  } else {
+    for (const [roleId, count] of Object.entries(room.roleCounts)) {
+      for (let i = 0; i < count; i += 1) {
+        deck.push(roleId as RoleId);
+      }
     }
   }
 
@@ -307,17 +347,19 @@ export function assignRolesAndStart(
     p.deathCause = null;
   }
 
+  const hasPotentialWitch = couldRoleAppearInMatch(room.roleCounts, room.hostSettings, 'WITCH');
+
   room.round = 1;
   room.roleAck = {};
   room.nightActions = {
     step1: {},
     step2: {},
-    wolfResolvedTarget: null,
+    wolfResolvedTargets: [],
     seerResults: {},
   };
   room.witchState = {
-    hasSave: room.roleCounts.WITCH > 0,
-    hasPoison: room.roleCounts.WITCH > 0,
+    hasSave: hasPotentialWitch,
+    hasPoison: hasPotentialWitch,
   };
   room.lastGuardTargetUid = null;
   room.hunterShot = {
@@ -326,12 +368,17 @@ export function assignRolesAndStart(
     targetUid: null,
     returnContext: null,
   };
+  room.wolfDoubleKillNextNight = false;
+  room.doubleKillActiveThisNight = false;
   room.lastMorningSummary = null;
   room.lastWordsUids = [];
   room.lastWordsNextContext = null;
   room.lastLynchedUid = null;
   room.dayVotes = {};
   room.readyToVote = {};
+  room.accusedUid = null;
+  room.trialVotes = {};
+  room.hiddenUnusedRoles = hiddenUnusedRoles;
   room.winner = null;
   room.winReason = null;
   room.history = [];
@@ -340,7 +387,9 @@ export function assignRolesAndStart(
   return appendHistory(
     room,
     'SYSTEM',
-    `Ván đấu bắt đầu với ${playerIds.length} người chơi.`,
+    `Ván đấu bắt đầu với ${playerIds.length} người chơi${
+      hiddenUnusedRoles.length > 0 ? ` (Bể Role ẩn: ${hiddenUnusedRoles.length} lá giấu ngoài)` : ''
+    }.`,
     now,
   );
 }
@@ -364,21 +413,25 @@ export function fillBotActionsForPhase(
   }
 
   if (room.phase === 'NIGHT_1') {
+    const wolfMaxTargets = room.doubleKillActiveThisNight ? 2 : 1;
     for (const p of alive) {
-      if (!p.isBot || room.nightActions.step1[p.uid]) continue;
+      if (!p.isBot || (room.nightActions.step1[p.uid]?.targets?.length ?? 0) > 0) continue;
       if (isWolfTeam(p)) {
         const nonWolves = alive.filter((cand) => !isWolfTeam(cand)).map((c) => c.uid);
-        const pick = pickRandom(nonWolves.length > 0 ? nonWolves : aliveIds, rng);
-        if (pick) room.nightActions.step1[p.uid] = pick;
+        const pool = shuffle(nonWolves.length > 0 ? nonWolves : aliveIds, rng);
+        const picks = pool.slice(0, Math.min(wolfMaxTargets, pool.length));
+        if (picks.length > 0) {
+          room.nightActions.step1[p.uid] = { targets: picks };
+        }
       } else if (p.role === 'GUARD') {
         const valid = aliveIds.filter((uid) => uid !== room.lastGuardTargetUid);
         const pick = pickRandom(valid.length > 0 ? valid : aliveIds, rng);
-        if (pick) room.nightActions.step1[p.uid] = pick;
+        if (pick) room.nightActions.step1[p.uid] = { targets: [pick] };
       } else if (p.role === 'SEER') {
         const valid = aliveIds.filter((uid) => uid !== p.uid);
         const pick = pickRandom(valid, rng);
         if (pick) {
-          room.nightActions.step1[p.uid] = pick;
+          room.nightActions.step1[p.uid] = { targets: [pick] };
           const target = room.players[pick];
           if (target) {
             room.nightActions.seerResults[p.uid] = {
@@ -396,10 +449,17 @@ export function fillBotActionsForPhase(
   if (room.phase === 'NIGHT_2') {
     for (const p of alive) {
       if (!p.isBot || p.role !== 'WITCH' || room.nightActions.step2[p.uid]) continue;
-      const wolfTarget = room.nightActions.wolfResolvedTarget;
-      const canSelfSave = !(room.round === 1 && !room.hostSettings.witchCanSelfSaveNight1 && wolfTarget === p.uid);
-      if (room.witchState.hasSave && wolfTarget && canSelfSave && rng() < 0.45) {
-        room.nightActions.step2[p.uid] = { type: 'SAVE', targetUid: wolfTarget };
+      const wolfTargets = room.nightActions.wolfResolvedTargets.filter((uid) => {
+        if (room.round === 1 && !room.hostSettings.witchCanSelfSaveNight1 && uid === p.uid) {
+          return false;
+        }
+        return Boolean(room.players[uid]?.alive);
+      });
+      if (room.witchState.hasSave && wolfTargets.length > 0 && rng() < 0.45) {
+        const pick = pickRandom(wolfTargets, rng);
+        room.nightActions.step2[p.uid] = pick
+          ? { type: 'SAVE', targetUid: pick }
+          : { type: 'NONE', targetUid: null };
       } else if (room.witchState.hasPoison && room.round >= 2 && rng() < 0.35) {
         const others = aliveIds.filter((uid) => uid !== p.uid);
         const pick = pickRandom(others, rng);
@@ -435,36 +495,72 @@ export function fillBotActionsForPhase(
       const pick = pickRandom(candidates.length > 0 ? candidates : aliveIds, rng);
       if (pick) room.dayVotes[p.uid] = pick;
     }
+    return;
+  }
+
+  if (room.phase === 'TRIAL_VOTE') {
+    for (const p of alive) {
+      if (!p.isBot || p.uid === room.accusedUid || room.trialVotes[p.uid]) continue;
+      room.trialVotes[p.uid] = rng() < 0.6 ? 'GUILTY' : 'INNOCENT';
+    }
   }
 }
 
-export function resolveWolfTarget(room: RoomDoc, rng: () => number = Math.random): string | null {
+/**
+ * Aggregates all living wolves' night votes and selects up to maxTargets (1 normally, 2 on Rage Night).
+ * Ties are broken randomly within the tied tier.
+ */
+export function resolveWolfTargets(
+  room: RoomDoc,
+  rng: () => number = Math.random,
+): string[] {
+  const maxTargets = room.doubleKillActiveThisNight ? 2 : 1;
   const aliveWolves = getWolves(room, true);
   const aliveIds = new Set(getAlivePlayers(room).map((p) => p.uid));
-  const wolfVotes: Record<string, string> = {};
+  const wolfTeamIds = new Set(aliveWolves.map((w) => w.uid));
+  const tally: Record<string, number> = {};
+
   for (const w of aliveWolves) {
-    const target = room.nightActions.step1[w.uid];
-    if (target && aliveIds.has(target)) {
-      wolfVotes[w.uid] = target;
+    const rawTargets = room.nightActions.step1[w.uid]?.targets ?? [];
+    const uniqueValid = Array.from(new Set(rawTargets))
+      .filter((uid) => aliveIds.has(uid) && !wolfTeamIds.has(uid))
+      .slice(0, maxTargets);
+    for (const targetUid of uniqueValid) {
+      tally[targetUid] = (tally[targetUid] ?? 0) + 1;
     }
   }
-  const tally = countByTarget(wolfVotes, aliveIds);
-  const { targets } = getTopTargets(tally);
-  if (targets.length === 0) return null;
-  if (targets.length === 1) return targets[0];
-  return pickRandom(targets, rng);
+
+  const chosen: string[] = [];
+  const remainingTally: Record<string, number> = { ...tally };
+
+  while (chosen.length < maxTargets) {
+    const { targets } = getTopTargets(remainingTally);
+    if (targets.length === 0) break;
+    const picked = targets.length === 1 ? targets[0] : pickRandom(targets, rng);
+    if (!picked) break;
+    chosen.push(picked);
+    delete remainingTally[picked];
+  }
+
+  return chosen;
 }
 
 function transitionToNight1(room: RoomDoc, nextRound: number, now: number): RoomDoc {
   room.round = nextRound;
+  // Consume the Wolf Cub rage flag into tonight and immediately reset next-night flag (no stacking)
+  room.doubleKillActiveThisNight = room.wolfDoubleKillNextNight;
+  room.wolfDoubleKillNextNight = false;
+
   room.nightActions = {
     step1: {},
     step2: {},
-    wolfResolvedTarget: null,
+    wolfResolvedTargets: [],
     seerResults: room.nightActions.seerResults,
   };
   room.dayVotes = {};
   room.readyToVote = {};
+  room.accusedUid = null;
+  room.trialVotes = {};
   room.lastWordsUids = [];
   room.lastWordsNextContext = null;
   room.lastLynchedUid = null;
@@ -476,7 +572,7 @@ function transitionToNight1(room: RoomDoc, nextRound: number, now: number): Room
   };
   const durationMs =
     room.hostSettings.experienceMode === 'CAFE'
-      ? getCafeNight1DurationMs(room.roleCounts)
+      ? getCafeNight1DurationMs(room.roleCounts, room.hostSettings)
       : PHASE_DURATION_MS.NIGHT_1;
   setPhase(room, 'NIGHT_1', now, durationMs);
   return appendHistory(room, 'NIGHT', `Đêm ${nextRound} buông xuống.`, now);
@@ -528,6 +624,51 @@ function transitionAfterLynch(room: RoomDoc, lynchedUid: string | null, now: num
   return transitionToNight1(room, room.round + 1, now);
 }
 
+/**
+ * Shared daytime lynch execution order:
+ * Tanner wins immediately -> Hunter shoots -> Wolf Cub rage flagged inside killPlayer -> win condition / last words.
+ */
+function executeLynch(room: RoomDoc, lynchedUid: string, now: number): RoomDoc {
+  killPlayer(room, lynchedUid, 'LYNCH');
+  room.lastLynchedUid = lynchedUid;
+  room.accusedUid = null;
+  room.trialVotes = {};
+  const lynchedPlayer = room.players[lynchedUid];
+  let next = appendHistory(
+    room,
+    'DAY',
+    `Ngày ${room.round}: ${lynchedPlayer.name} bị treo cổ.`,
+    now,
+  );
+
+  // Tanner wins IMMEDIATELY upon daytime lynch
+  if (lynchedPlayer.role === 'TANNER') {
+    next.winner = 'TANNER';
+    next.winReason = `Thằng Ngố (${lynchedPlayer.name}) đã đánh lừa cả làng và bị treo cổ ban ngày — thắng đơn độc!`;
+    setPhase(next, 'GAME_OVER', now, 0);
+    return appendHistory(next, 'SYSTEM', next.winReason, now);
+  }
+
+  // Hunter gets revenge shot BEFORE win condition check
+  if (lynchedPlayer.role === 'HUNTER') {
+    next.hunterShot = {
+      activeHunterUid: lynchedUid,
+      pendingHunters: [],
+      targetUid: null,
+      returnContext: 'DAY_LYNCH',
+    };
+    setPhase(next, 'HUNTER_SHOT', now, PHASE_DURATION_MS.HUNTER_SHOT);
+    return appendHistory(
+      next,
+      'HUNTER',
+      `Thợ Săn ${lynchedPlayer.name} bị treo cổ và đang bắn trả!`,
+      now,
+    );
+  }
+
+  return transitionAfterLynch(next, lynchedUid, now);
+}
+
 export function resolveNight1(
   inputRoom: RoomDoc,
   now: number = Date.now(),
@@ -536,14 +677,15 @@ export function resolveNight1(
   const room = cloneRoom(inputRoom);
   fillBotActionsForPhase(room, rng);
 
-  room.nightActions.wolfResolvedTarget = resolveWolfTarget(room, rng);
+  room.nightActions.wolfResolvedTargets = resolveWolfTargets(room, rng);
 
-  // Anti-leak: keep NIGHT_2 active whenever game has Witch with at least 1 potion left,
-  // even if the Witch is already dead.
-  const hasWitchWithPotions =
-    room.roleCounts.WITCH > 0 && (room.witchState.hasSave || room.witchState.hasPoison);
+  // Anti-leak: keep NIGHT_2 active whenever Witch is guaranteed OR possible in Hidden Pool
+  // and potions haven't been exhausted yet (even if Witch is dead or unused in hidden pool).
+  const hasPotentialWitchWithPotions =
+    couldRoleAppearInMatch(room.roleCounts, room.hostSettings, 'WITCH') &&
+    (room.witchState.hasSave || room.witchState.hasPoison);
 
-  if (hasWitchWithPotions) {
+  if (hasPotentialWitchWithPotions) {
     const durationMs =
       room.hostSettings.experienceMode === 'CAFE'
         ? CAFE_NIGHT_2_DURATION_MS
@@ -556,12 +698,16 @@ export function resolveNight1(
 }
 
 function resolveNightCompleteInternal(room: RoomDoc, now: number): RoomDoc {
+  // Always clear tonight's rage flag before resolving deaths so a Wolf Cub dying tonight
+  // (e.g. Witch poison) sets wolfDoubleKillNextNight for NEXT night only, never retroactively.
+  room.doubleKillActiveThisNight = false;
+
   const alivePlayers = getAlivePlayers(room);
   const guardPlayer = alivePlayers.find((p) => p.role === 'GUARD');
   let guardedUid: string | null = null;
 
   if (guardPlayer) {
-    const chosenGuard = room.nightActions.step1[guardPlayer.uid];
+    const chosenGuard = room.nightActions.step1[guardPlayer.uid]?.targets?.[0];
     if (
       chosenGuard &&
       room.players[chosenGuard]?.alive &&
@@ -572,20 +718,25 @@ function resolveNightCompleteInternal(room: RoomDoc, now: number): RoomDoc {
   }
   room.lastGuardTargetUid = guardedUid;
 
-  const wolfTargetUid = room.nightActions.wolfResolvedTarget;
+  const wolfTargetUids = room.nightActions.wolfResolvedTargets;
   const witchPlayer = alivePlayers.find((p) => p.role === 'WITCH');
-  let savedByWitch = false;
+  let savedByWitchUid: string | null = null;
   let poisonedUid: string | null = null;
 
   if (witchPlayer) {
     const action = room.nightActions.step2[witchPlayer.uid];
-    if (action?.type === 'SAVE' && room.witchState.hasSave && wolfTargetUid) {
+    if (
+      action?.type === 'SAVE' &&
+      room.witchState.hasSave &&
+      action.targetUid &&
+      wolfTargetUids.includes(action.targetUid)
+    ) {
       const blockedSelfSave =
         room.round === 1 &&
         !room.hostSettings.witchCanSelfSaveNight1 &&
-        wolfTargetUid === witchPlayer.uid;
+        action.targetUid === witchPlayer.uid;
       if (!blockedSelfSave) {
-        savedByWitch = true;
+        savedByWitchUid = action.targetUid;
         room.witchState.hasSave = false;
       }
     } else if (
@@ -602,31 +753,30 @@ function resolveNightCompleteInternal(room: RoomDoc, now: number): RoomDoc {
   const deadUids: string[] = [];
   let cursedBittenUid: string | null = null;
 
-  // Step 1: Resolve wolf bite against Guard and Witch Save
-  if (wolfTargetUid && room.players[wolfTargetUid]?.alive) {
+  // Step 1: Resolve each wolf bite target independently against Guard and Witch Save
+  for (const wolfTargetUid of wolfTargetUids) {
+    if (!wolfTargetUid || !room.players[wolfTargetUid]?.alive) continue;
     const savedByGuard = guardedUid === wolfTargetUid;
-    if (!savedByGuard && !savedByWitch) {
-      const target = room.players[wolfTargetUid];
-      if (target.role === 'CURSED_WOLF' && !target.wasBitten) {
-        target.wasBitten = true;
-        target.bittenOnRound = room.round;
-        cursedBittenUid = target.uid;
-      } else {
-        if (killPlayer(room, wolfTargetUid, 'WOLF_BITE')) {
-          deadUids.push(wolfTargetUid);
-        }
-      }
+    const savedByWitch = savedByWitchUid === wolfTargetUid;
+    if (savedByGuard || savedByWitch) continue;
+
+    const target = room.players[wolfTargetUid];
+    if (target.role === 'CURSED_WOLF' && !target.wasBitten) {
+      target.wasBitten = true;
+      target.bittenOnRound = room.round;
+      cursedBittenUid = target.uid;
+    } else if (killPlayer(room, wolfTargetUid, 'WOLF_BITE')) {
+      deadUids.push(wolfTargetUid);
     }
   }
 
-  // Step 2: Apply Witch poison (bypasses Guard)
+  // Step 2: Apply Witch poison (bypasses Guard; if killing WOLF_CUB sets wolfDoubleKillNextNight)
   if (poisonedUid && room.players[poisonedUid]?.alive) {
     if (killPlayer(room, poisonedUid, 'WITCH_POISON')) {
       deadUids.push(poisonedUid);
     }
   }
 
-  // Deduplicate just in case
   const uniqueDead = Array.from(new Set(deadUids));
 
   room.lastMorningSummary = {
@@ -785,7 +935,7 @@ export function resolveDayVote(
   const tally = countByTarget(validVotes);
   const { targets, maxVotes } = getTopTargets(tally);
 
-  // No votes, tie, or SKIP wins -> nobody lynched
+  // No votes, tie, or SKIP wins -> nobody lynched / nobody nominated
   if (targets.length !== 1 || targets[0] === 'SKIP') {
     const reason =
       targets.length === 0
@@ -795,46 +945,74 @@ export function resolveDayVote(
           : `Ngày ${room.round}: Đa số chọn Bỏ qua (${maxVotes} phiếu), không ai bị treo cổ.`;
     room = appendHistory(room, 'DAY', reason, now);
     room.lastLynchedUid = null;
+    room.accusedUid = null;
+    room.trialVotes = {};
     return transitionToNight1(room, room.round + 1, now);
   }
 
-  const lynchedUid = targets[0];
-  killPlayer(room, lynchedUid, 'LYNCH');
-  room.lastLynchedUid = lynchedUid;
-  const lynchedPlayer = room.players[lynchedUid];
-  room = appendHistory(
-    room,
-    'DAY',
-    `Ngày ${room.round}: ${lynchedPlayer.name} bị treo cổ (${maxVotes} phiếu).`,
-    now,
-  );
+  const topUid = targets[0];
 
-  // Tanner wins IMMEDIATELY upon daytime lynch
-  if (lynchedPlayer.role === 'TANNER') {
-    room.winner = 'TANNER';
-    room.winReason = `Thằng Ngố (${lynchedPlayer.name}) đã đánh lừa cả làng và bị treo cổ ban ngày — thắng đơn độc!`;
-    setPhase(room, 'GAME_OVER', now, 0);
-    return appendHistory(room, 'SYSTEM', room.winReason, now);
-  }
-
-  // Hunter gets revenge shot BEFORE win condition check
-  if (lynchedPlayer.role === 'HUNTER') {
-    room.hunterShot = {
-      activeHunterUid: lynchedUid,
-      pendingHunters: [],
-      targetUid: null,
-      returnContext: 'DAY_LYNCH',
-    };
-    setPhase(room, 'HUNTER_SHOT', now, PHASE_DURATION_MS.HUNTER_SHOT);
+  // Two-round voting: nominate accusedUid -> DEFENSE (30s) -> TRIAL_VOTE
+  if (room.hostSettings.enableDefensePhase) {
+    room.accusedUid = topUid;
+    room.trialVotes = {};
+    setPhase(room, 'DEFENSE', now, PHASE_DURATION_MS.DEFENSE);
     return appendHistory(
       room,
-      'HUNTER',
-      `Thợ Săn ${lynchedPlayer.name} bị treo cổ và đang bắn trả!`,
+      'DAY',
+      `Ngày ${room.round}: ${getPlayerName(room, topUid)} bị đề cử (${maxVotes} phiếu) và bước vào biện hộ 30 giây.`,
       now,
     );
   }
 
-  return transitionAfterLynch(room, lynchedUid, now);
+  return executeLynch(room, topUid, now);
+}
+
+export function resolveTrialVote(
+  inputRoom: RoomDoc,
+  now: number = Date.now(),
+  rng: () => number = Math.random,
+): RoomDoc {
+  let room = cloneRoom(inputRoom);
+  fillBotActionsForPhase(room, rng);
+
+  const accusedUid = room.accusedUid;
+  if (!accusedUid || !room.players[accusedUid]?.alive) {
+    room.accusedUid = null;
+    room.trialVotes = {};
+    return transitionToNight1(room, room.round + 1, now);
+  }
+
+  const aliveIds = new Set(getAlivePlayers(room).map((p) => p.uid));
+  let guilty = 0;
+  let innocent = 0;
+
+  for (const [voterUid, choice] of Object.entries(room.trialVotes)) {
+    if (!aliveIds.has(voterUid) || voterUid === accusedUid) continue;
+    if (choice === 'GUILTY') guilty += 1;
+    else if (choice === 'INNOCENT') innocent += 1;
+  }
+
+  if (guilty > innocent) {
+    room = appendHistory(
+      room,
+      'DAY',
+      `Phán quyết ${getPlayerName(room, accusedUid)}: ${guilty} Treo cổ – ${innocent} Tha.`,
+      now,
+    );
+    return executeLynch(room, accusedUid, now);
+  }
+
+  room = appendHistory(
+    room,
+    'DAY',
+    `Phán quyết ${getPlayerName(room, accusedUid)}: ${guilty} Treo cổ – ${innocent} Tha → Được tha!`,
+    now,
+  );
+  room.accusedUid = null;
+  room.trialVotes = {};
+  room.lastLynchedUid = null;
+  return transitionToNight1(room, room.round + 1, now);
 }
 
 export function advanceRoomPhase(
@@ -871,11 +1049,33 @@ export function advanceRoomPhase(
       const room = cloneRoom(inputRoom);
       room.dayVotes = {};
       room.readyToVote = {};
+      room.accusedUid = null;
+      room.trialVotes = {};
       setPhase(room, 'DAY_VOTE', now, PHASE_DURATION_MS.DAY_VOTE);
-      return appendHistory(room, 'DAY', `Ngày ${room.round}: Bắt đầu bỏ phiếu treo cổ.`, now);
+      return appendHistory(
+        room,
+        'DAY',
+        room.hostSettings.enableDefensePhase
+          ? `Ngày ${room.round}: Bắt đầu Vòng 1 — Đề cử nghi phạm.`
+          : `Ngày ${room.round}: Bắt đầu bỏ phiếu treo cổ.`,
+        now,
+      );
     }
     case 'DAY_VOTE':
       return resolveDayVote(inputRoom, now, rng);
+    case 'DEFENSE': {
+      const room = cloneRoom(inputRoom);
+      room.trialVotes = {};
+      setPhase(room, 'TRIAL_VOTE', now, PHASE_DURATION_MS.TRIAL_VOTE);
+      return appendHistory(
+        room,
+        'DAY',
+        `Ngày ${room.round}: Bắt đầu Vòng 2 — Phán quyết Treo cổ / Tha.`,
+        now,
+      );
+    }
+    case 'TRIAL_VOTE':
+      return resolveTrialVote(inputRoom, now, rng);
     default:
       return inputRoom;
   }
@@ -888,14 +1088,8 @@ export function areAllRequiredActionsSubmitted(room: RoomDoc): boolean {
     return aliveHumans.length > 0 && aliveHumans.every((p) => Boolean(room.roleAck[p.uid]));
   }
 
-  if (room.phase === 'NIGHT_1') {
-    // Anti-leak: only allow auto-advance if there are active human night actors AND all alive humans wouldn't leak?
-    // Actually we keep a minimum timer for anti-leak on NIGHT_1 and NIGHT_2! So return false here.
-    return false;
-  }
-
-  if (room.phase === 'NIGHT_2') {
-    // Keep anti-leak timer running even if Witch already acted or died.
+  if (room.phase === 'NIGHT_1' || room.phase === 'NIGHT_2') {
+    // Keep anti-leak timer running even if roles already acted or died.
     return false;
   }
 
@@ -917,6 +1111,11 @@ export function areAllRequiredActionsSubmitted(room: RoomDoc): boolean {
     return aliveHumans.length > 0 && aliveHumans.every((p) => Boolean(room.dayVotes[p.uid]));
   }
 
+  if (room.phase === 'TRIAL_VOTE') {
+    const eligible = aliveHumans.filter((p) => p.uid !== room.accusedUid);
+    return eligible.length > 0 && eligible.every((p) => Boolean(room.trialVotes[p.uid]));
+  }
+
   return false;
 }
 
@@ -931,17 +1130,19 @@ export function resetRoomForNewGame(inputRoom: RoomDoc, now: number = Date.now()
     player.deathCause = null;
   }
 
+  const hasPotentialWitch = couldRoleAppearInMatch(room.roleCounts, room.hostSettings, 'WITCH');
+
   room.round = 1;
   room.roleAck = {};
   room.nightActions = {
     step1: {},
     step2: {},
-    wolfResolvedTarget: null,
+    wolfResolvedTargets: [],
     seerResults: {},
   };
   room.witchState = {
-    hasSave: room.roleCounts.WITCH > 0,
-    hasPoison: room.roleCounts.WITCH > 0,
+    hasSave: hasPotentialWitch,
+    hasPoison: hasPotentialWitch,
   };
   room.lastGuardTargetUid = null;
   room.hunterShot = {
@@ -950,12 +1151,17 @@ export function resetRoomForNewGame(inputRoom: RoomDoc, now: number = Date.now()
     targetUid: null,
     returnContext: null,
   };
+  room.wolfDoubleKillNextNight = false;
+  room.doubleKillActiveThisNight = false;
   room.lastMorningSummary = null;
   room.lastWordsUids = [];
   room.lastWordsNextContext = null;
   room.lastLynchedUid = null;
   room.dayVotes = {};
   room.readyToVote = {};
+  room.accusedUid = null;
+  room.trialVotes = {};
+  room.hiddenUnusedRoles = [];
   room.winner = null;
   room.winReason = null;
   room.history = [];

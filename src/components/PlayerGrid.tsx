@@ -12,7 +12,9 @@ export interface PlayerGridProps {
   players: Record<string, PlayerState>;
   currentUid: string;
   selectedUid: string | null;
+  selectedUids?: string[];
   confirmedUid?: string | null;
+  confirmedUids?: string[];
   disabledUids?: Set<string>;
   disabledReasonMap?: Record<string, string>;
   onSelect?: (uid: string) => void;
@@ -39,7 +41,9 @@ export function PlayerGrid({
   players,
   currentUid,
   selectedUid,
+  selectedUids,
   confirmedUid = null,
+  confirmedUids,
   disabledUids,
   disabledReasonMap,
   onSelect,
@@ -70,6 +74,9 @@ export function PlayerGrid({
   // Living players always come first, dead players sorted to the bottom
   const sorted = getSortedPlayers(players);
 
+  const selectedSet = new Set(selectedUids ?? (selectedUid ? [selectedUid] : []));
+  const confirmedSet = new Set(confirmedUids ?? (confirmedUid ? [confirmedUid] : []));
+
   const handleBadgeClick = (e: React.MouseEvent, player: PlayerState, voters: string[]) => {
     e.stopPropagation();
     if (voteVisibility !== 'PUBLIC' || voters.length === 0) return;
@@ -81,8 +88,8 @@ export function PlayerGrid({
       <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
         {sorted.map((p) => {
           const isMe = p.uid === currentUid;
-          const isSelected = selectedUid === p.uid;
-          const isConfirmed = confirmedUid === p.uid;
+          const isSelected = selectedSet.has(p.uid);
+          const isConfirmed = confirmedSet.has(p.uid);
           const isDisabled =
             !interactive ||
             (!allowSelectDead && !p.alive) ||

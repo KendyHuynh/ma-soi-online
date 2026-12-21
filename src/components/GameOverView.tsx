@@ -201,6 +201,34 @@ export function GameOverView({ room, currentUid, onResetNewGame }: GameOverViewP
         </div>
       </section>
 
+      {/* Hidden Pool Unused Roles Reveal */}
+      {room.hiddenUnusedRoles && room.hiddenUnusedRoles.length > 0 && (
+        <section className="rounded-2xl border border-amber-600/55 bg-amber-950/25 p-4 space-y-2.5">
+          <div>
+            <h3 className="text-sm font-semibold text-amber-200">
+              Các lá bị giấu ngoài ván đấu ({room.hiddenUnusedRoles.length} lá)
+            </h3>
+            <p className="text-xs text-amber-100/75">
+              Những vai trò này nằm trong Bể Role ẩn và không được chia cho ai trong ván vừa rồi.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {room.hiddenUnusedRoles.map((roleId, idx) => {
+              const meta = ROLE_META[roleId];
+              return (
+                <span
+                  key={`${roleId}-${idx}`}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${meta.badgeClass}`}
+                >
+                  <span>{meta.name}</span>
+                  <span className="opacity-75">({meta.factionLabel})</span>
+                </span>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Match History Summary */}
       <section className="surface-card rounded-2xl p-4 space-y-2.5">
         <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-primary)]">
