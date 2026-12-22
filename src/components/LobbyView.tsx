@@ -927,6 +927,9 @@ export function LobbyView({
                 <span className="text-[11px] font-medium text-amber-100/85 block">
                   Thử phát tiếng Quản Trò (bấm để mở khóa loa điện thoại):
                 </span>
+                <p className="text-[10px] text-amber-200/70">
+                  Phát giọng tiếng Việt thu sẵn — hoạt động chuẩn trên mọi máy kể cả khi trình duyệt chưa cài giọng Việt.
+                </p>
                 <div className="flex flex-wrap gap-1.5">
                   {CAFE_PREVIEW_CUES.map((cue) => (
                     <button
@@ -939,6 +942,7 @@ export function LobbyView({
                           cue.speech,
                           room.hostSettings.cafeVoiceEnabled,
                           audioPrefs.rate,
+                          cue.clipId,
                         );
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-amber-600/45 bg-amber-900/30 hover:bg-amber-800/45 px-2.5 py-1.5 text-[11px] font-medium text-amber-100 transition-colors"

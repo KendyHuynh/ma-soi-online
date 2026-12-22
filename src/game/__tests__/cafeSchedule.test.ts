@@ -117,4 +117,30 @@ describe('Cafe mode night wake-up schedule', () => {
     expect(guide.nightSteps[0]).toContain('gọi loa lần lượt');
     expect(guide.nightSteps[0]).toContain('Bảo Vệ → Ma Sói → Tiên Tri');
   });
+
+  it('assigns pre-recorded Vietnamese clip IDs including double-kill cue', () => {
+    const roles = computePresetRoles('STANDARD', 7);
+    const normalSchedule = getCafeNight1Schedule(roles, 1);
+    expect(normalSchedule.map((s) => s.wakeClipId)).toEqual([
+      'night_fall',
+      'guard_wake',
+      'wolf_wake',
+      'seer_wake',
+    ]);
+    expect(normalSchedule.find((s) => s.id === 'WOLF')?.sleepClipId).toBe('wolf_sleep');
+
+    const rageCue = getActiveCafeNightCue(
+      {
+        phase: 'NIGHT_1',
+        round: 2,
+        roleCounts: roles,
+        hostSettings: { ...createDefaultHostSettings(7), experienceMode: 'CAFE' },
+        phaseStartedAt: 1_000,
+        doubleKillActiveThisNight: true,
+      },
+      30_000,
+    );
+    expect(rageCue?.slot.id).toBe('WOLF');
+    expect(rageCue?.slot.wakeClipId).toBe('wolf_wake_double');
+  });
 });

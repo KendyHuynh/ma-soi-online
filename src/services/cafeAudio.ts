@@ -1,5 +1,6 @@
 import type { CafeSoundEffect } from '../game/cafeSchedule';
 import type { GamePhase, RoomDoc } from '../game/types';
+import type { RuleAudioSegment, VoiceClipId } from '../game/voiceClips';
 
 export type CafeSpeechRate = 0.85 | 1 | 1.15;
 
@@ -47,6 +48,7 @@ export interface CafePreviewCue {
   label: string;
   sound: CafeSoundEffect;
   speech: string;
+  clipId: VoiceClipId;
 }
 
 export const CAFE_PREVIEW_CUES: CafePreviewCue[] = [
@@ -55,30 +57,35 @@ export const CAFE_PREVIEW_CUES: CafePreviewCue[] = [
     label: 'Ma Sói dậy',
     sound: 'WOLF_WAKE',
     speech: 'Ma Sói ơi, thức dậy đi. Bầy Sói hãy nhìn nhau và chọn con mồi đêm nay.',
+    clipId: 'wolf_wake',
   },
   {
     id: 'guard',
     label: 'Bảo Vệ dậy',
     sound: 'GUARD_WAKE',
     speech: 'Bảo Vệ ơi, thức dậy đi. Hãy chọn người cần che chắn đêm nay.',
+    clipId: 'guard_wake',
   },
   {
     id: 'seer',
     label: 'Tiên Tri dậy',
     sound: 'SEER_WAKE',
     speech: 'Tiên Tri ơi, thức dậy đi. Hãy chọn một người để soi.',
+    clipId: 'seer_wake',
   },
   {
     id: 'witch',
     label: 'Phù Thủy dậy',
     sound: 'WITCH_WAKE',
     speech: 'Phù Thủy ơi, thức dậy đi. Xem nạn nhân của Sói và quyết định dùng bình thuốc.',
+    clipId: 'witch_wake',
   },
   {
     id: 'dawn',
     label: 'Trời sáng',
     sound: 'DAWN',
     speech: 'Trời sáng rồi! Cả làng mở mắt ra nào.',
+    clipId: 'dawn_peaceful',
   },
 ];
 
@@ -331,7 +338,65 @@ export function stopNightAmbient(): void {
   }
 }
 
+let activeVoiceAudio: HTMLAudioElement | null = null;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  const refreshVoices = () => {
+    try {
+      cachedVoices = window.speechSynthesis.getVoices();
+    } catch {
+      cachedVoices = [];
+    }
+  };
+  refreshVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', refreshVoices);
+}
+
+export function getVoiceClipUrl(clipId: VoiceClipId): string {
+  const base = import.meta.env.BASE_URL || '/';
+  const prefix = base.endsWith('/') ? base : `${base}/`;
+  return `${prefix}audio/vi/${clipId}.mp3`;
+}
+
+function findVietnameseVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  let voices = cachedVoices;
+  if (voices.length === 0) {
+    try {
+      voices = window.speechSynthesis.getVoices();
+      cachedVoices = voices;
+    } catch {
+      return null;
+    }
+  }
+  const viVoices = voices.filter(
+    (v) =>
+      v.lang.toLowerCase().startsWith('vi') ||
+      /vietnam|tiếng việt/i.test(v.name),
+  );
+  if (viVoices.length === 0) return null;
+
+  const preferredOrder = [/hoaimy/i, /namminh/i, /natural/i, /google/i, /linh/i, /\ban\b/i];
+  for (const pattern of preferredOrder) {
+    const match = viVoices.find((v) => pattern.test(v.name));
+    if (match) return match;
+  }
+  return viVoices[0];
+}
+
 export function cancelSpeech(): void {
+  if (activeVoiceAudio) {
+    try {
+      activeVoiceAudio.onended = null;
+      activeVoiceAudio.onerror = null;
+      activeVoiceAudio.pause();
+      activeVoiceAudio.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    activeVoiceAudio = null;
+  }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
@@ -341,26 +406,69 @@ export function cancelSpeech(): void {
   }
 }
 
+/**
+ * Only speaks via Web Speech API if a genuine Vietnamese voice is installed.
+ * Never falls back to an English voice reading Vietnamese text.
+ */
 export function speakVietnamese(text: string, rate: CafeSpeechRate = 1): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
   }
+  const viVoice = findVietnameseVoice();
+  if (!viVoice) {
+    return false;
+  }
   try {
-    window.speechSynthesis.cancel();
+    cancelSpeech();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'vi-VN';
     utter.rate = rate;
     utter.pitch = 0.96;
-
-    const voices = window.speechSynthesis.getVoices();
-    const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
-    if (viVoice) {
-      utter.voice = viVoice;
-    }
+    utter.voice = viVoice;
     window.speechSynthesis.speak(utter);
     return true;
   } catch {
     return false;
+  }
+}
+
+export function playVietnameseClip(
+  clipId: VoiceClipId,
+  rate: CafeSpeechRate = 1,
+  fallbackText?: string,
+): void {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+  cancelSpeech();
+
+  try {
+    const audio = new Audio(getVoiceClipUrl(clipId));
+    audio.playbackRate = rate;
+    activeVoiceAudio = audio;
+
+    const handleFailure = () => {
+      if (activeVoiceAudio === audio) {
+        activeVoiceAudio = null;
+      }
+      if (fallbackText) {
+        speakVietnamese(fallbackText, rate);
+      }
+    };
+
+    audio.onended = () => {
+      if (activeVoiceAudio === audio) {
+        activeVoiceAudio = null;
+      }
+    };
+    audio.onerror = handleFailure;
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(handleFailure);
+    }
+  } catch {
+    if (fallbackText) {
+      speakVietnamese(fallbackText, rate);
+    }
   }
 }
 
@@ -372,8 +480,120 @@ export interface SpeakSequenceOptions {
 }
 
 /**
- * Reads an array of short Vietnamese sentences sequentially via Web Speech API.
+ * Plays a sequence of pre-recorded Vietnamese neural MP3 voice clips with live subtitles.
  * Returns a stop() function to cancel playback immediately.
+ */
+export function playVietnameseClipSequence(
+  segments: RuleAudioSegment[],
+  options: SpeakSequenceOptions = {},
+): () => void {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') {
+    options.onError?.('Trình duyệt này chưa hỗ trợ phát âm thanh.');
+    return () => {};
+  }
+
+  if (segments.length === 0) {
+    options.onEnd?.();
+    return () => {};
+  }
+
+  unlockCafeAudio();
+  const rate = options.rate ?? 1;
+  let cancelled = false;
+  let index = 0;
+  let nextTimer: number | null = null;
+
+  const stop = () => {
+    cancelled = true;
+    if (nextTimer !== null) {
+      window.clearTimeout(nextTimer);
+      nextTimer = null;
+    }
+    cancelSpeech();
+  };
+
+  cancelSpeech();
+
+  const scheduleNext = (delayMs = 180) => {
+    if (cancelled) return;
+    index += 1;
+    nextTimer = window.setTimeout(playNext, delayMs);
+  };
+
+  const fallbackSegmentToWebSpeech = (text: string, isFirst: boolean) => {
+    const viVoice = findVietnameseVoice();
+    if (!viVoice) {
+      if (isFirst) {
+        options.onError?.('Không tải được file giọng đọc tiếng Việt. Hãy kiểm tra mạng và thử lại.');
+        return;
+      }
+      scheduleNext(120);
+      return;
+    }
+    try {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'vi-VN';
+      utter.rate = rate;
+      utter.pitch = 0.96;
+      utter.voice = viVoice;
+      utter.onend = () => scheduleNext(160);
+      utter.onerror = () => scheduleNext(120);
+      window.speechSynthesis.speak(utter);
+    } catch {
+      scheduleNext(120);
+    }
+  };
+
+  const playNext = () => {
+    if (cancelled) return;
+    if (index >= segments.length) {
+      options.onEnd?.();
+      return;
+    }
+
+    const segment = segments[index];
+    options.onSegmentChange?.(index, segment.text);
+
+    try {
+      const audio = new Audio(getVoiceClipUrl(segment.clipId));
+      audio.playbackRate = rate;
+      activeVoiceAudio = audio;
+
+      let handledError = false;
+      const onClipError = () => {
+        if (cancelled || handledError) return;
+        handledError = true;
+        if (activeVoiceAudio === audio) {
+          activeVoiceAudio = null;
+        }
+        fallbackSegmentToWebSpeech(segment.text, index === 0);
+      };
+
+      audio.onended = () => {
+        if (cancelled) return;
+        if (activeVoiceAudio === audio) {
+          activeVoiceAudio = null;
+        }
+        scheduleNext(180);
+      };
+      audio.onerror = onClipError;
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(onClipError);
+      }
+    } catch {
+      fallbackSegmentToWebSpeech(segment.text, index === 0);
+    }
+  };
+
+  nextTimer = window.setTimeout(playNext, 60);
+  return stop;
+}
+
+/**
+ * Reads an array of short Vietnamese sentences sequentially via Web Speech API.
+ * Strictly requires an installed Vietnamese voice so it never speaks in English.
  */
 export function speakVietnameseSequence(
   segments: string[],
@@ -381,6 +601,12 @@ export function speakVietnameseSequence(
 ): () => void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     options.onError?.('Trình duyệt này chưa hỗ trợ đọc giọng nói.');
+    return () => {};
+  }
+
+  const viVoice = findVietnameseVoice();
+  if (!viVoice) {
+    options.onError?.('Thiết bị chưa cài giọng Tiếng Việt. Hãy dùng nút Nghe tóm tắt luật (giọng thu sẵn).');
     return () => {};
   }
 
@@ -397,18 +623,10 @@ export function speakVietnameseSequence(
 
   const stop = () => {
     cancelled = true;
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // Ignore
-    }
+    cancelSpeech();
   };
 
-  try {
-    window.speechSynthesis.cancel();
-  } catch {
-    // Ignore
-  }
+  cancelSpeech();
 
   const speakNext = () => {
     if (cancelled) return;
@@ -425,12 +643,7 @@ export function speakVietnameseSequence(
       utter.lang = 'vi-VN';
       utter.rate = rate;
       utter.pitch = 0.96;
-
-      const voices = window.speechSynthesis.getVoices();
-      const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
-      if (viVoice) {
-        utter.voice = viVoice;
-      }
+      utter.voice = viVoice;
 
       utter.onend = () => {
         if (cancelled) return;
@@ -440,9 +653,8 @@ export function speakVietnameseSequence(
       utter.onerror = (ev) => {
         if (cancelled) return;
         if (ev.error === 'canceled' || ev.error === 'interrupted') return;
-        // Skip problematic segment or report if very first one fails
         if (index === 0) {
-          options.onError?.('Không thể phát giọng nói trên thiết bị này. Hãy kiểm tra âm lượng hoặc cài gói giọng Tiếng Việt.');
+          options.onError?.('Không thể phát giọng nói trên thiết bị này.');
           return;
         }
         index += 1;
@@ -464,13 +676,18 @@ export function playCueWithOptionalVoice(
   speech: string,
   voiceEnabled: boolean,
   rate: CafeSpeechRate = 1,
+  clipId?: VoiceClipId,
 ): void {
   playSoundEffect(sound);
-  if (voiceEnabled && speech) {
+  if (voiceEnabled && (clipId || speech)) {
     // Delay voice slightly so the sound effect lands cleanly before speech
     const delayMs = sound === 'WOLF_WAKE' ? 900 : 420;
     window.setTimeout(() => {
-      speakVietnamese(speech, rate);
+      if (clipId) {
+        playVietnameseClip(clipId, rate, speech);
+      } else {
+        speakVietnamese(speech, rate);
+      }
     }, delayMs);
   }
 }
@@ -483,6 +700,11 @@ export function triggerHaptic(pattern: number | number[] = 60): void {
       // Ignore
     }
   }
+}
+
+function getMorningHasDeaths(room: RoomDoc): boolean {
+  const morning = room.lastMorningSummary?.round === room.round ? room.lastMorningSummary : null;
+  return Boolean(morning && morning.deadUids.length > 0);
 }
 
 function getMorningSummarySpeech(room: RoomDoc): string {
@@ -499,12 +721,13 @@ function getMorningSummarySpeech(room: RoomDoc): string {
 export function buildNonNightPhaseAnnouncement(
   room: RoomDoc,
   prevPhase: GamePhase | null,
-): { sound: CafeSoundEffect; speech: string } | null {
+): { sound: CafeSoundEffect; speech: string; clipId: VoiceClipId } | null {
   switch (room.phase) {
     case 'ROLE_REVEAL':
       return {
         sound: 'VOTE_BELL',
         speech: 'Đã chia bài xong. Mọi người ấn giữ để xem lá bài bí mật của mình, rồi úp điện thoại xuống.',
+        clipId: 'role_reveal',
       };
     case 'HUNTER_SHOT': {
       const hunterName = room.hunterShot.activeHunterUid
@@ -513,6 +736,7 @@ export function buildNonNightPhaseAnnouncement(
       return {
         sound: 'HUNTER_ALERT',
         speech: `Thợ Săn ${hunterName} đã gục ngã! Hãy mở mắt và chọn một người để bắn trả.`,
+        clipId: 'hunter_shot',
       };
     }
     case 'LAST_WORDS': {
@@ -523,11 +747,13 @@ export function buildNonNightPhaseAnnouncement(
         return {
           sound: 'VOTE_BELL',
           speech: `Mời ${speakerNames} nói lời trăn trối cuối cùng.`,
+          clipId: 'last_words',
         };
       }
       return {
         sound: 'DAWN',
         speech: `${getMorningSummarySpeech(room)} Mời ${speakerNames} nói lời trăn trối.`,
+        clipId: getMorningHasDeaths(room) ? 'dawn_death' : 'dawn_peaceful',
       };
     }
     case 'DISCUSSION': {
@@ -536,11 +762,13 @@ export function buildNonNightPhaseAnnouncement(
         return {
           sound: 'VOTE_BELL',
           speech: `Sáng ngày ${room.round}. Cả làng bắt đầu thảo luận.`,
+          clipId: 'discussion_start',
         };
       }
       return {
         sound: 'DAWN',
         speech: `${getMorningSummarySpeech(room)} Cả làng bắt đầu thảo luận.`,
+        clipId: getMorningHasDeaths(room) ? 'dawn_death' : 'dawn_peaceful',
       };
     }
     case 'DAY_VOTE':
@@ -549,6 +777,7 @@ export function buildNonNightPhaseAnnouncement(
         speech: room.hostSettings.enableDefensePhase
           ? 'Hết giờ thảo luận. Mời cả làng bỏ phiếu vòng một để đề cử nghi phạm.'
           : 'Hết giờ thảo luận. Mời cả làng bỏ phiếu treo cổ.',
+        clipId: room.hostSettings.enableDefensePhase ? 'day_vote_2round' : 'day_vote',
       };
     case 'DEFENSE': {
       const accusedName = room.accusedUid
@@ -557,23 +786,34 @@ export function buildNonNightPhaseAnnouncement(
       return {
         sound: 'HUNTER_ALERT',
         speech: `Người bị đề cử là ${accusedName}. Mời ${accusedName} biện hộ trong ba mươi giây.`,
+        clipId: 'defense_start',
       };
     }
     case 'TRIAL_VOTE':
       return {
         sound: 'VOTE_BELL',
         speech: 'Hết giờ biện hộ. Mời cả làng bỏ phiếu phán quyết Treo cổ hoặc Tha.',
+        clipId: 'trial_vote',
       };
     case 'GAME_OVER': {
-      const winText =
-        room.winner === 'WOLVES'
-          ? 'Ván đấu kết thúc! Phe Ma Sói đã chiến thắng.'
-          : room.winner === 'TANNER'
-            ? 'Ván đấu kết thúc! Thằng Ngố đã thắng đơn độc.'
-            : 'Ván đấu kết thúc! Phe Dân Làng đã chiến thắng.';
+      if (room.winner === 'WOLVES') {
+        return {
+          sound: 'VICTORY',
+          speech: 'Ván đấu kết thúc! Phe Ma Sói đã chiến thắng.',
+          clipId: 'win_wolves',
+        };
+      }
+      if (room.winner === 'TANNER') {
+        return {
+          sound: 'VICTORY',
+          speech: 'Ván đấu kết thúc! Thằng Ngố đã thắng đơn độc.',
+          clipId: 'win_tanner',
+        };
+      }
       return {
         sound: 'VICTORY',
-        speech: winText,
+        speech: 'Ván đấu kết thúc! Phe Dân Làng đã chiến thắng.',
+        clipId: 'win_villagers',
       };
     }
     default:

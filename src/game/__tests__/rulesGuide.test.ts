@@ -6,6 +6,7 @@ import {
 } from '../roles';
 import {
   buildDynamicRulesGuide,
+  buildRulesAudioSegments,
   buildRulesSpeechSegments,
   formatRulesSummaryForChat,
 } from '../rulesGuide';
@@ -76,5 +77,15 @@ describe('Dynamic rules guide', () => {
     expect(segments.some((s) => s.includes('Thằng Ngố'))).toBe(true);
     expect(segments.some((s) => s.includes('Biện hộ 30s'))).toBe(true);
     expect(segments.some((s) => s.includes('Điều kiện thắng'))).toBe(true);
+
+    const audioSegments = buildRulesAudioSegments(guide);
+    const clipIds = audioSegments.map((s) => s.clipId);
+    expect(clipIds[0]).toBe('rule_intro');
+    expect(clipIds).toContain('rule_hidden_pool');
+    expect(clipIds).toContain('rule_role_wolf_cub');
+    expect(clipIds).toContain('rule_role_tanner');
+    expect(clipIds).toContain('rule_day_2round');
+    expect(clipIds).toContain('rule_win_tanner');
+    expect(clipIds[clipIds.length - 1]).toBe('rule_outro');
   });
 });

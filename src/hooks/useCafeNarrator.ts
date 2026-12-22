@@ -5,6 +5,7 @@ import {
   type CafeSoundEffect,
 } from '../game/cafeSchedule';
 import type { GamePhase, RoomDoc } from '../game/types';
+import type { VoiceClipId } from '../game/voiceClips';
 import {
   buildNonNightPhaseAnnouncement,
   cancelSpeech,
@@ -18,6 +19,7 @@ import {
 interface LastAnnouncement {
   sound: CafeSoundEffect;
   speech: string;
+  clipId: VoiceClipId;
 }
 
 export function useCafeNarrator(
@@ -110,6 +112,7 @@ export function useCafeNarrator(
         announcement.speech,
         voiceEnabled,
         audioPrefs.rate,
+        announcement.clipId,
       );
     } else {
       triggerHaptic(45);
@@ -141,6 +144,7 @@ export function useCafeNarrator(
         const announcement: LastAnnouncement = {
           sound: cue.slot.sound,
           speech: cue.slot.wakeSpeech,
+          clipId: cue.slot.wakeClipId,
         };
         lastAnnouncementRef.current = announcement;
         setHasLastAnnouncement(true);
@@ -151,15 +155,17 @@ export function useCafeNarrator(
             cue.slot.wakeSpeech,
             voiceEnabled,
             audioPrefs.rate,
+            cue.slot.wakeClipId,
           );
         }
       }
 
-      if (cue.isClosing && cue.slot.sleepSpeech && !spokenNightKeysRef.current.has(sleepKey)) {
+      if (cue.isClosing && cue.slot.sleepSpeech && cue.slot.sleepClipId && !spokenNightKeysRef.current.has(sleepKey)) {
         spokenNightKeysRef.current.add(sleepKey);
         const sleepAnnouncement: LastAnnouncement = {
           sound: 'ROLE_SLEEP',
           speech: cue.slot.sleepSpeech,
+          clipId: cue.slot.sleepClipId,
         };
         lastAnnouncementRef.current = sleepAnnouncement;
         setHasLastAnnouncement(true);
@@ -170,6 +176,7 @@ export function useCafeNarrator(
             cue.slot.sleepSpeech,
             voiceEnabled,
             audioPrefs.rate,
+            cue.slot.sleepClipId,
           );
         }
       }
@@ -188,6 +195,7 @@ export function useCafeNarrator(
       last.speech,
       room.hostSettings.cafeVoiceEnabled,
       audioPrefs.rate,
+      last.clipId,
     );
   }, [room, audioPrefs.rate]);
 

@@ -1,5 +1,6 @@
 import { couldRoleAppearInMatch } from './roles';
 import type { HostSettings, RoleCounts, RoomDoc } from './types';
+import type { VoiceClipId } from './voiceClips';
 
 export type CafeSoundEffect =
   | 'NIGHT_FALL'
@@ -23,7 +24,9 @@ export interface CafeNightSlot {
   /** Offset from startOffsetMs when the sleep notice plays */
   closeNoticeOffsetMs?: number;
   wakeSpeech: string;
+  wakeClipId: VoiceClipId;
   sleepSpeech?: string;
+  sleepClipId?: VoiceClipId;
   sound: CafeSoundEffect;
 }
 
@@ -60,6 +63,7 @@ export function getCafeNight1Schedule(
   roleCounts: RoleCounts,
   round: number,
   hostSettings?: HiddenPoolSettings,
+  options?: { doubleKillActive?: boolean },
 ): CafeNightSlot[] {
   const slots: CafeNightSlot[] = [];
   let cursor = 0;
@@ -71,6 +75,7 @@ export function getCafeNight1Schedule(
     startOffsetMs: cursor,
     durationMs: 5_000,
     wakeSpeech: `Đêm thứ ${round} buông xuống. Trời tối rồi, cả làng nhắm mắt đi ngủ.`,
+    wakeClipId: 'night_fall',
     sound: 'NIGHT_FALL',
   });
   cursor += 5_000;
@@ -85,7 +90,9 @@ export function getCafeNight1Schedule(
       durationMs,
       closeNoticeOffsetMs: durationMs - 3_000,
       wakeSpeech: 'Bảo Vệ ơi, thức dậy đi. Hãy chọn người cần che chắn đêm nay.',
+      wakeClipId: 'guard_wake',
       sleepSpeech: 'Bảo Vệ đi ngủ lại, nhắm mắt lại.',
+      sleepClipId: 'guard_sleep',
       sound: 'GUARD_WAKE',
     });
     cursor += durationMs;
@@ -94,14 +101,19 @@ export function getCafeNight1Schedule(
   // 3. Werewolves (always present)
   {
     const durationMs = 28_000;
+    const isDoubleKill = Boolean(options?.doubleKillActive);
     slots.push({
       id: 'WOLF',
       label: 'Ma Sói thức dậy',
       startOffsetMs: cursor,
       durationMs,
       closeNoticeOffsetMs: durationMs - 3_000,
-      wakeSpeech: 'Ma Sói ơi, thức dậy đi. Bầy Sói hãy nhìn nhau và chọn con mồi đêm nay.',
+      wakeSpeech: isDoubleKill
+        ? 'Đêm Cuồng Nộ! Ma Sói ơi, thức dậy đi. Đêm nay bầy Sói được chọn tối đa hai mục tiêu.'
+        : 'Ma Sói ơi, thức dậy đi. Bầy Sói hãy nhìn nhau và chọn con mồi đêm nay.',
+      wakeClipId: isDoubleKill ? 'wolf_wake_double' : 'wolf_wake',
       sleepSpeech: 'Ma Sói đi ngủ lại, nhắm mắt lại.',
+      sleepClipId: 'wolf_sleep',
       sound: 'WOLF_WAKE',
     });
     cursor += durationMs;
@@ -117,7 +129,9 @@ export function getCafeNight1Schedule(
       durationMs,
       closeNoticeOffsetMs: durationMs - 3_000,
       wakeSpeech: 'Tiên Tri ơi, thức dậy đi. Hãy chọn một người để soi.',
+      wakeClipId: 'seer_wake',
       sleepSpeech: 'Tiên Tri đi ngủ lại, nhắm mắt lại.',
+      sleepClipId: 'seer_sleep',
       sound: 'SEER_WAKE',
     });
   }
@@ -142,19 +156,25 @@ export function getCafeNight2Slot(): CafeNightSlot {
     closeNoticeOffsetMs: CAFE_NIGHT_2_DURATION_MS - 3_000,
     wakeSpeech:
       'Phù Thủy ơi, thức dậy đi. Xem nạn nhân của Sói và quyết định dùng bình cứu hoặc bình độc.',
+    wakeClipId: 'witch_wake',
     sleepSpeech: 'Phù Thủy đi ngủ lại, nhắm mắt lại.',
+    sleepClipId: 'witch_sleep',
     sound: 'WITCH_WAKE',
   };
 }
 
 export function getActiveCafeNightCue(
-  room: Pick<RoomDoc, 'phase' | 'round' | 'roleCounts' | 'hostSettings' | 'phaseStartedAt'>,
+  room: Pick<RoomDoc, 'phase' | 'round' | 'roleCounts' | 'hostSettings' | 'phaseStartedAt'> & {
+    doubleKillActiveThisNight?: boolean;
+  },
   now: number,
 ): ActiveCafeNightCue | null {
   if (room.hostSettings.experienceMode !== 'CAFE') return null;
 
   if (room.phase === 'NIGHT_1') {
-    const slots = getCafeNight1Schedule(room.roleCounts, room.round, room.hostSettings);
+    const slots = getCafeNight1Schedule(room.roleCounts, room.round, room.hostSettings, {
+      doubleKillActive: room.doubleKillActiveThisNight,
+    });
     const elapsed = Math.max(0, now - room.phaseStartedAt);
     const slot =
       slots.find((s) => elapsed >= s.startOffsetMs && elapsed < s.startOffsetMs + s.durationMs) ??

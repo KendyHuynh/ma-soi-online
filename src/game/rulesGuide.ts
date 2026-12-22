@@ -8,6 +8,7 @@ import {
   validateRoleConfig,
 } from './roles';
 import type { HostSettings, PresetId, RoleCounts, RoleId } from './types';
+import type { RuleAudioSegment } from './voiceClips';
 
 export interface GuideRoleRow {
   roleId: RoleId;
@@ -461,5 +462,118 @@ export function buildRulesSpeechSegments(guide: DynamicRulesGuide): string[] {
   }
 
   segments.push('Hết phần tóm tắt luật chơi. Chúc cả làng chơi vui!');
+  return segments;
+}
+
+const ROLE_RULE_AUDIO_MAP: Record<RoleId, RuleAudioSegment> = {
+  WOLF: {
+    clipId: 'rule_role_wolf',
+    text: 'Sói thường: mỗi đêm cùng đàn thức dậy chọn một người để cắn.',
+  },
+  WOLF_CUB: {
+    clipId: 'rule_role_wolf_cub',
+    text: 'Sói Con: thuộc phe Sói. Nếu Sói Con chết, đêm kế tiếp là Đêm Cuồng Nộ, đàn Sói được cắn tối đa hai mục tiêu.',
+  },
+  CURSED_WOLF: {
+    clipId: 'rule_role_cursed',
+    text: 'Bán Sói: khởi đầu là phe Dân, Tiên Tri soi ra Dân. Nếu bị Sói cắn mà không được cứu thì không chết mà hóa Sói từ đêm sau.',
+  },
+  SEER: {
+    clipId: 'rule_role_seer',
+    text: 'Tiên Tri: mỗi đêm soi một người để biết ngay người đó thuộc phe Sói hay phe Dân.',
+  },
+  GUARD: {
+    clipId: 'rule_role_guard',
+    text: 'Bảo Vệ: mỗi đêm che chắn một người khỏi nanh Sói, nhưng không được bảo vệ cùng một người hai đêm liên tiếp.',
+  },
+  HUNTER: {
+    clipId: 'rule_role_hunter',
+    text: 'Thợ Săn: khi bị loại vì bất kỳ lý do nào, được kích hoạt hai mươi giây bắn trả kéo theo một người còn sống.',
+  },
+  WITCH: {
+    clipId: 'rule_role_witch',
+    text: 'Phù Thủy: có một bình cứu và một bình độc vượt qua Bảo Vệ, mỗi đêm chỉ dùng tối đa một bình.',
+  },
+  TANNER: {
+    clipId: 'rule_role_tanner',
+    text: 'Thằng Ngố: phe thứ ba, thắng đơn độc ngay lập tức nếu bị cả làng treo cổ ban ngày.',
+  },
+  VILLAGER: {
+    clipId: 'rule_role_villager',
+    text: 'Dân Làng: không có kỹ năng ban đêm, tập trung suy luận và bỏ phiếu ban ngày để tìm Ma Sói.',
+  },
+};
+
+/**
+ * Builds an ordered list of pre-recorded Vietnamese neural MP3 clips + live captions
+ * matching the current game's active roles and host settings.
+ */
+export function buildRulesAudioSegments(guide: DynamicRulesGuide): RuleAudioSegment[] {
+  const segments: RuleAudioSegment[] = [
+    {
+      clipId: 'rule_intro',
+      text: 'Chào mừng đến với Ma Sói Không Quản Trò. Sau đây là tóm tắt luật chơi cho ván đấu hiện tại.',
+    },
+  ];
+
+  if (guide.hiddenPool) {
+    segments.push({
+      clipId: 'rule_hidden_pool',
+      text: 'Lưu ý: ván này bật chế độ Bể Role ẩn. Toàn bộ Ma Sói và Tiên Tri chắc chắn có mặt; một đến hai vai linh hoạt sẽ bị giấu ngoài ván đến khi kết thúc.',
+    });
+  }
+
+  const rows = guide.hiddenPool
+    ? [...guide.hiddenPool.lockedRoles, ...guide.hiddenPool.flexPoolRoles]
+    : guide.activeRoles;
+
+  const seen = new Set<RoleId>();
+  for (const row of rows) {
+    if (seen.has(row.roleId)) continue;
+    seen.add(row.roleId);
+    segments.push(ROLE_RULE_AUDIO_MAP[row.roleId]);
+  }
+
+  segments.push({
+    clipId: 'rule_night_flow',
+    text: 'Ban đêm: Sói, Bảo Vệ và Tiên Tri hành động ở nhịp một. Nếu ván có Phù Thủy sẽ có thêm nhịp hai. Kể cả khi vai chức năng đã chết, đêm vẫn chạy đủ thời gian chờ giả để không lộ thông tin.',
+  });
+
+  const isTwoRoundVote = guide.dayAndSpecialNotes.some((n) =>
+    n.startsWith('Bỏ phiếu 2 vòng'),
+  );
+  segments.push(
+    isTwoRoundVote
+      ? {
+          clipId: 'rule_day_2round',
+          text: 'Ban ngày bật bỏ phiếu hai vòng: vòng một đề cử một nghi phạm, tiếp theo có ba mươi giây biện hộ, rồi cả làng bỏ phiếu Treo cổ hoặc Tha.',
+        }
+      : {
+          clipId: 'rule_day_1round',
+          text: 'Ban ngày: cả làng thảo luận rồi bỏ phiếu treo cổ một người hoặc bỏ qua. Nếu hòa phiếu thì không ai bị treo cổ.',
+        },
+  );
+
+  segments.push({
+    clipId: 'rule_win_villagers',
+    text: 'Điều kiện thắng của Phe Dân: loại toàn bộ Ma Sói, kể cả Sói Con và Bán Sói đã hóa Sói.',
+  });
+  segments.push({
+    clipId: 'rule_win_wolves',
+    text: 'Điều kiện thắng của Phe Sói: khi số Sói còn sống bằng hoặc lớn hơn số người phe khác còn sống.',
+  });
+
+  if (guide.winConditions.tanner) {
+    segments.push({
+      clipId: 'rule_win_tanner',
+      text: 'Và nhớ cẩn thận Thằng Ngố: nếu cả làng treo cổ nhầm Thằng Ngố ban ngày, Thằng Ngố sẽ thắng ngay lập tức.',
+    });
+  }
+
+  segments.push({
+    clipId: 'rule_outro',
+    text: 'Chúc cả làng chơi vui vẻ và suy luận thật sắc bén!',
+  });
+
   return segments;
 }

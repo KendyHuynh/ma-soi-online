@@ -14,12 +14,12 @@ import {
 } from 'lucide-react';
 import {
   buildDynamicRulesGuide,
-  buildRulesSpeechSegments,
+  buildRulesAudioSegments,
   formatRulesSummaryForChat,
 } from '../game/rulesGuide';
 import type { HostSettings, PresetId, RoleCounts } from '../game/types';
 import {
-  speakVietnameseSequence,
+  playVietnameseClipSequence,
   type CafeSpeechRate,
 } from '../services/cafeAudio';
 
@@ -67,7 +67,7 @@ export function RulesGuidePanel({
     [targetPlayerCount, roleCounts, hostSettings, presetId],
   );
 
-  const speechSegments = useMemo(() => buildRulesSpeechSegments(guide), [guide]);
+  const speechSegments = useMemo(() => buildRulesAudioSegments(guide), [guide]);
 
   const stopSpeaking = () => {
     stopSpeechRef.current?.();
@@ -106,9 +106,9 @@ export function RulesGuidePanel({
     const rate = overrideRate ?? speechRate;
     setIsSpeaking(true);
     setSpeechIndex(0);
-    setSpeechText(speechSegments[0] ?? '');
+    setSpeechText(speechSegments[0]?.text ?? '');
 
-    stopSpeechRef.current = speakVietnameseSequence(speechSegments, {
+    stopSpeechRef.current = playVietnameseClipSequence(speechSegments, {
       rate,
       onSegmentChange: (idx, text) => {
         setSpeechIndex(idx);
