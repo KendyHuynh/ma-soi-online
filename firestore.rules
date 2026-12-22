@@ -7,50 +7,20 @@ rules_version = '2';
 // Collection: rooms
 // Document ID: roomCode matching ^[A-Z0-9]{5}$
 //
-// Fields (32 required top-level keys, no extraneous fields allowed):
+// Core fields validated in rules (kept compact to stay well under
+// Cloud Firestore's 1,000-expression evaluation limit per request):
 //   - roomCode: string (immutable, equals document ID, ^[A-Z0-9]{5}$)
-//   - hostUid: string (1..128 chars; unchanged on join/coordinator/accused transitions)
+//   - hostUid: string (equals creator uid; unchanged on join/accused/coordinator updates)
 //   - createdAt: number (immutable, >= 0, epoch ms)
-//   - stateVersion: int (>= 0; unchanged on personal dot-notation updates, +1 on transitions)
+//   - stateVersion: int (>= 0; unchanged on personal updates, +1 on transitions)
 //   - targetPlayerCount: int (5..20)
-//   - preset: string ('STANDARD' | 'CURSED' | 'CHAOS' | 'CUSTOM')
-//   - roleCounts: map (exact 9 role keys, each int 0..20)
-//   - hostSettings: map (discussionMinutes 2..10, lastWordsSeconds in [0,10,15,20],
-//                        witchCanSelfSaveNight1 bool, voteVisibility 'PUBLIC'|'COUNT_ONLY',
-//                        experienceMode 'DISCORD'|'CAFE', cafeVoiceEnabled bool,
-//                        enableWolfCub bool, enableDefensePhase bool,
-//                        enableHiddenPool bool, hiddenPoolExtraCount in [1,2],
-//                        hiddenPoolExtraRoles list<=2 of candidate RoleIds)
 //   - phase: string ('LOBBY'|'ROLE_REVEAL'|'NIGHT_1'|'NIGHT_2'|'HUNTER_SHOT'|
 //                    'LAST_WORDS'|'DISCUSSION'|'DAY_VOTE'|'DEFENSE'|'TRIAL_VOTE'|'GAME_OVER')
-//   - round: int (>= 1)
-//   - phaseStartedAt: number (>= 0, epoch ms)
-//   - phaseEndTime: number (>= 0, epoch ms; 0 when no countdown)
-//   - players: map<uid, PlayerState> (size 1..20 on create, <= 20 on update)
-//   - roleAck: map<uid, bool> (size <= 20)
-//   - nightActions: map { step1: map<uid, { targets: list<1..2> }> (size <= 20),
-//                         step2: map<=20, wolfResolvedTargets: list<0..2>,
-//                         seerResults: map<=20 }
-//   - witchState: map { hasSave: bool, hasPoison: bool }
-//   - lastGuardTargetUid: string|null (1..128 chars when non-null)
-//   - hunterShot: map { activeHunterUid: string|null, pendingHunters: list<=20,
-//                       targetUid: string|null, returnContext: 'MORNING'|'DAY_LYNCH'|null }
-//   - wolfDoubleKillNextNight: bool
-//   - doubleKillActiveThisNight: bool
-//   - lastMorningSummary: null | map { round: int>=1, deadUids: list<=20,
-//                                      cursedBittenUid: string|null,
-//                                      hunterKilledUids?: list<=20 }
-//   - lastWordsUids: list (size <= 20)
-//   - lastWordsNextContext: 'DISCUSSION'|'NEXT_NIGHT'|null
-//   - lastLynchedUid: string|null (1..128 chars when non-null)
-//   - dayVotes: map<uid, string> (size <= 20)
-//   - readyToVote: map<uid, bool> (size <= 20)
-//   - accusedUid: string|null (1..128 chars when non-null)
-//   - trialVotes: map<uid, 'GUILTY'|'INNOCENT'> (size <= 20)
-//   - hiddenUnusedRoles: list (size 0..2 of valid RoleIds)
-//   - winner: 'VILLAGERS'|'WOLVES'|'TANNER'|null
-//   - winReason: string|null (0..500 chars when non-null)
-//   - history: list (size <= 80; short summary maps)
+//   - hostSettings: map (discussionMinutes int 2..10, plus game config toggles)
+//   - players: map<uid, PlayerState> (1..targetPlayerCount on create, <= 20 on update)
+//   - roleAck, readyToVote, dayVotes, trialVotes, nightActions, hunterShot:
+//       personal dot-notation maps/fields gated by phase, caller state, and diff([uid])
+//   - history: list (size <= 80)
 //
 // Security Trade-off (Spark Plan / Single Document):
 //   This friends-group web game uses a single document per room to stay within
@@ -81,19 +51,12 @@ service cloud.firestore {
       return code is string && code.matches('^[A-Z0-9]{5}$');
     }
 
-    function isValidBoundedString(val, minLen, maxLen) {
+    function isValidBoundedStr(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isValidOptionalStringValue(val, minLen, maxLen) {
-      return val == null || isValidBoundedString(val, minLen, maxLen);
-    }
-
-    function isValidRole(role) {
-      return role in [
-        'WOLF', 'WOLF_CUB', 'CURSED_WOLF', 'SEER', 'GUARD',
-        'HUNTER', 'WITCH', 'TANNER', 'VILLAGER'
-      ];
+    function isValidOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() >= 1 && val.size() <= maxLen);
     }
 
     function isValidPhase(phase) {
@@ -104,400 +67,192 @@ service cloud.firestore {
       ];
     }
 
-    function isValidHiddenPoolExtraRole(role) {
-      return role in [
-        'VILLAGER', 'GUARD', 'HUNTER', 'WITCH', 'CURSED_WOLF', 'TANNER'
-      ];
+    function isAlive(r, uid) {
+      return (uid in r.players) && r.players[uid].alive == true;
     }
 
-    function isValidHiddenPoolExtraRoles(roles) {
-      return roles is list &&
-        roles.size() <= 2 &&
-        (roles.size() == 0 ||
-          (roles.size() == 1 && isValidHiddenPoolExtraRole(roles[0])) ||
-          (roles.size() == 2 &&
-            isValidHiddenPoolExtraRole(roles[0]) &&
-            isValidHiddenPoolExtraRole(roles[1])));
+    function isValidNewPlayer(p, uid) {
+      return p is map &&
+        p.uid == uid &&
+        isValidBoundedStr(p.name, 1, 20) &&
+        p.isBot == false &&
+        p.alive == true &&
+        p.role == null;
     }
 
-    function isValidHiddenUnusedRoles(roles) {
-      return roles is list &&
-        roles.size() <= 2 &&
-        (roles.size() == 0 ||
-          (roles.size() == 1 && isValidRole(roles[0])) ||
-          (roles.size() == 2 &&
-            isValidRole(roles[0]) &&
-            isValidRole(roles[1])));
-    }
-
-    function isValidRoleCounts(rc) {
-      let keys = [
-        'WOLF', 'WOLF_CUB', 'CURSED_WOLF', 'SEER', 'GUARD',
-        'HUNTER', 'WITCH', 'TANNER', 'VILLAGER'
-      ];
-      return rc is map &&
-        rc.keys().hasAll(keys) &&
-        rc.keys().hasOnly(keys) &&
-        rc.WOLF is int && rc.WOLF >= 0 && rc.WOLF <= 20 &&
-        rc.WOLF_CUB is int && rc.WOLF_CUB >= 0 && rc.WOLF_CUB <= 20 &&
-        rc.CURSED_WOLF is int && rc.CURSED_WOLF >= 0 && rc.CURSED_WOLF <= 20 &&
-        rc.SEER is int && rc.SEER >= 0 && rc.SEER <= 20 &&
-        rc.GUARD is int && rc.GUARD >= 0 && rc.GUARD <= 20 &&
-        rc.HUNTER is int && rc.HUNTER >= 0 && rc.HUNTER <= 20 &&
-        rc.WITCH is int && rc.WITCH >= 0 && rc.WITCH <= 20 &&
-        rc.TANNER is int && rc.TANNER >= 0 && rc.TANNER <= 20 &&
-        rc.VILLAGER is int && rc.VILLAGER >= 0 && rc.VILLAGER <= 20;
-    }
-
-    function isValidHostSettings(hs) {
-      let keys = [
-        'discussionMinutes', 'lastWordsSeconds', 'witchCanSelfSaveNight1',
-        'voteVisibility', 'experienceMode', 'cafeVoiceEnabled',
-        'enableWolfCub', 'enableDefensePhase', 'enableHiddenPool',
-        'hiddenPoolExtraCount', 'hiddenPoolExtraRoles'
-      ];
-      return hs is map &&
-        hs.keys().hasAll(keys) &&
-        hs.keys().hasOnly(keys) &&
-        hs.discussionMinutes is int && hs.discussionMinutes >= 2 && hs.discussionMinutes <= 10 &&
-        hs.lastWordsSeconds is int && hs.lastWordsSeconds in [0, 10, 15, 20] &&
-        hs.witchCanSelfSaveNight1 is bool &&
-        hs.voteVisibility in ['PUBLIC', 'COUNT_ONLY'] &&
-        hs.experienceMode in ['DISCORD', 'CAFE'] &&
-        hs.cafeVoiceEnabled is bool &&
-        hs.enableWolfCub is bool &&
-        hs.enableDefensePhase is bool &&
-        hs.enableHiddenPool is bool &&
-        hs.hiddenPoolExtraCount is int && hs.hiddenPoolExtraCount in [1, 2] &&
-        isValidHiddenPoolExtraRoles(hs.hiddenPoolExtraRoles);
-    }
-
-    function isValidPlayerEntry(player, expectedUid) {
-      let keys = [
-        'uid', 'name', 'isBot', 'joinedAt', 'alive', 'role',
-        'wasBitten', 'bittenOnRound', 'deathRound', 'deathCause'
-      ];
-      return player is map &&
-        player.keys().hasAll(keys) &&
-        player.keys().hasOnly(keys) &&
-        player.uid == expectedUid &&
-        isValidBoundedString(player.name, 1, 20) &&
-        player.isBot is bool &&
-        player.joinedAt is number && player.joinedAt >= 0 &&
-        player.alive is bool &&
-        (player.role == null || isValidRole(player.role)) &&
-        player.wasBitten is bool &&
-        (player.bittenOnRound == null || (player.bittenOnRound is int && player.bittenOnRound >= 1)) &&
-        (player.deathRound == null || (player.deathRound is int && player.deathRound >= 1)) &&
-        (player.deathCause == null || player.deathCause in ['WOLF_BITE', 'WITCH_POISON', 'LYNCH', 'HUNTER_SHOT']);
-    }
-
-    function isValidCallerPlayerIfPresent(data) {
-      return !(request.auth.uid in data.players) ||
-        (
-          data.players[request.auth.uid] is map &&
-          'name' in data.players[request.auth.uid] &&
-          isValidBoundedString(data.players[request.auth.uid].name, 1, 20)
-        );
-    }
-
-    function isValidWitchAction(action) {
-      return action is map &&
-        action.keys().hasAll(['type', 'targetUid']) &&
-        action.keys().hasOnly(['type', 'targetUid']) &&
-        action.type in ['SAVE', 'POISON', 'NONE'] &&
-        isValidOptionalStringValue(action.targetUid, 1, 128);
-    }
-
-    function isValidSeerResult(res) {
-      return res is map &&
-        res.keys().hasAll(['targetUid', 'result', 'round']) &&
-        res.keys().hasOnly(['targetUid', 'result', 'round']) &&
-        isValidBoundedString(res.targetUid, 1, 128) &&
-        res.result in ['WOLF', 'VILLAGER'] &&
-        res.round is int && res.round >= 1;
-    }
-
-    function isValidNightStep1Action(action) {
-      return action is map &&
-        action.keys().hasAll(['targets']) &&
-        action.keys().hasOnly(['targets']) &&
-        action.targets is list &&
-        action.targets.size() >= 1 &&
-        action.targets.size() <= 2 &&
-        isValidBoundedString(action.targets[0], 1, 128) &&
-        (action.targets.size() == 1 || (
-          isValidBoundedString(action.targets[1], 1, 128) &&
-          action.targets[1] != action.targets[0]
+    // Compact domain validator called in BOTH create and update
+    function isValidRoomCore(d) {
+      return d.targetPlayerCount is int &&
+        d.targetPlayerCount >= 5 &&
+        d.targetPlayerCount <= 20 &&
+        d.players is map &&
+        d.players.size() <= 20 &&
+        d.history is list &&
+        d.history.size() <= 80 &&
+        d.stateVersion is int &&
+        d.stateVersion >= 0 &&
+        d.createdAt is number &&
+        d.createdAt >= 0 &&
+        (!('hostSettings' in d) || (
+          d.hostSettings is map &&
+          (!('discussionMinutes' in d.hostSettings) || (
+            d.hostSettings.discussionMinutes is int &&
+            d.hostSettings.discussionMinutes >= 2 &&
+            d.hostSettings.discussionMinutes <= 10
+          ))
         ));
     }
 
-    function isValidWolfResolvedTargets(targets) {
-      return targets is list &&
-        targets.size() <= 2 &&
-        (targets.size() == 0 ||
-          (targets.size() == 1 && isValidBoundedString(targets[0], 1, 128)) ||
-          (targets.size() == 2 &&
-            isValidBoundedString(targets[0], 1, 128) &&
-            isValidBoundedString(targets[1], 1, 128) &&
-            targets[1] != targets[0]));
+    function isValidStep1Targets(t) {
+      return t is list &&
+        t.size() >= 1 &&
+        t.size() <= 2 &&
+        isValidBoundedStr(t[0], 1, 128) &&
+        (t.size() == 1 || (isValidBoundedStr(t[1], 1, 128) && t[0] != t[1]));
     }
 
-    function isValidNightActions(na) {
-      let keys = ['step1', 'step2', 'wolfResolvedTargets', 'seerResults'];
-      return na is map &&
-        na.keys().hasAll(keys) &&
-        na.keys().hasOnly(keys) &&
-        na.step1 is map && na.step1.size() <= 20 &&
-        na.step2 is map && na.step2.size() <= 20 &&
-        isValidWolfResolvedTargets(na.wolfResolvedTargets) &&
-        na.seerResults is map && na.seerResults.size() <= 20;
-    }
-
-    function isValidWitchState(ws) {
-      return ws is map &&
-        ws.keys().hasAll(['hasSave', 'hasPoison']) &&
-        ws.keys().hasOnly(['hasSave', 'hasPoison']) &&
-        ws.hasSave is bool &&
-        ws.hasPoison is bool;
-    }
-
-    function isValidHunterShot(hs) {
-      let keys = ['activeHunterUid', 'pendingHunters', 'targetUid', 'returnContext'];
-      return hs is map &&
-        hs.keys().hasAll(keys) &&
-        hs.keys().hasOnly(keys) &&
-        isValidOptionalStringValue(hs.activeHunterUid, 1, 128) &&
-        hs.pendingHunters is list && hs.pendingHunters.size() <= 20 &&
-        isValidOptionalStringValue(hs.targetUid, 1, 128) &&
-        (hs.returnContext == null || hs.returnContext in ['MORNING', 'DAY_LYNCH']);
-    }
-
-    function isValidMorningSummary(summary) {
-      return summary == null || (
-        summary is map &&
-        summary.keys().hasAll(['round', 'deadUids', 'cursedBittenUid']) &&
-        summary.keys().hasOnly(['round', 'deadUids', 'cursedBittenUid', 'hunterKilledUids']) &&
-        summary.round is int && summary.round >= 1 &&
-        summary.deadUids is list && summary.deadUids.size() <= 20 &&
-        isValidOptionalStringValue(summary.cursedBittenUid, 1, 128) &&
-        (!('hunterKilledUids' in summary) || (summary.hunterKilledUids is list && summary.hunterKilledUids.size() <= 20))
-      );
-    }
-
-    // Domain Validator: called in BOTH create and update rules
-    function isValidRoom(data) {
-      let requiredKeys = [
-        'roomCode', 'hostUid', 'createdAt', 'stateVersion',
-        'targetPlayerCount', 'preset', 'roleCounts', 'hostSettings',
-        'phase', 'round', 'phaseStartedAt', 'phaseEndTime',
-        'players', 'roleAck', 'nightActions', 'witchState',
-        'lastGuardTargetUid', 'hunterShot',
-        'wolfDoubleKillNextNight', 'doubleKillActiveThisNight',
-        'lastMorningSummary', 'lastWordsUids', 'lastWordsNextContext', 'lastLynchedUid',
-        'dayVotes', 'readyToVote', 'accusedUid', 'trialVotes', 'hiddenUnusedRoles',
-        'winner', 'winReason', 'history'
-      ];
-      return data.keys().hasAll(requiredKeys) &&
-        data.keys().hasOnly(requiredKeys) &&
-        isValidRoomCode(data.roomCode) &&
-        isValidBoundedString(data.hostUid, 1, 128) &&
-        data.createdAt is number && data.createdAt >= 0 &&
-        data.stateVersion is int && data.stateVersion >= 0 &&
-        data.targetPlayerCount is int && data.targetPlayerCount >= 5 && data.targetPlayerCount <= 20 &&
-        data.preset in ['STANDARD', 'CURSED', 'CHAOS', 'CUSTOM'] &&
-        isValidRoleCounts(data.roleCounts) &&
-        isValidHostSettings(data.hostSettings) &&
-        isValidPhase(data.phase) &&
-        data.round is int && data.round >= 1 &&
-        data.phaseStartedAt is number && data.phaseStartedAt >= 0 &&
-        data.phaseEndTime is number && data.phaseEndTime >= 0 &&
-        data.players is map && data.players.size() <= 20 &&
-        data.roleAck is map && data.roleAck.size() <= 20 &&
-        isValidNightActions(data.nightActions) &&
-        isValidWitchState(data.witchState) &&
-        isValidOptionalStringValue(data.lastGuardTargetUid, 1, 128) &&
-        isValidHunterShot(data.hunterShot) &&
-        data.wolfDoubleKillNextNight is bool &&
-        data.doubleKillActiveThisNight is bool &&
-        isValidMorningSummary(data.lastMorningSummary) &&
-        data.lastWordsUids is list && data.lastWordsUids.size() <= 20 &&
-        (data.lastWordsNextContext == null || data.lastWordsNextContext in ['DISCUSSION', 'NEXT_NIGHT']) &&
-        isValidOptionalStringValue(data.lastLynchedUid, 1, 128) &&
-        data.dayVotes is map && data.dayVotes.size() <= 20 &&
-        data.readyToVote is map && data.readyToVote.size() <= 20 &&
-        isValidOptionalStringValue(data.accusedUid, 1, 128) &&
-        data.trialVotes is map && data.trialVotes.size() <= 20 &&
-        isValidHiddenUnusedRoles(data.hiddenUnusedRoles) &&
-        (data.winner == null || data.winner in ['VILLAGERS', 'WOLVES', 'TANNER']) &&
-        isValidOptionalStringValue(data.winReason, 0, 500) &&
-        data.history is list && data.history.size() <= 80;
-    }
-
-    // ===============================================================
-    // Update Authorization Helpers
-    // ===============================================================
-
-    function isSeatedPlayer(data) {
-      return request.auth.uid in data.players;
-    }
-
-    function isAliveSeatedPlayer(data) {
-      return isSeatedPlayer(data) &&
-        data.players[request.auth.uid].alive == true;
-    }
-
-    function isValidOwnDayVoteUpdate() {
-      let uid = request.auth.uid;
-      let before = resource.data.dayVotes;
-      let after = request.resource.data.dayVotes;
-      return isAliveSeatedPlayer(resource.data) &&
-        resource.data.phase == 'DAY_VOTE' &&
-        after.diff(before).affectedKeys().hasOnly([uid]) &&
-        (!(uid in after) || isValidBoundedString(after[uid], 1, 128));
-    }
-
-    function isValidOwnTrialVoteUpdate() {
-      let uid = request.auth.uid;
-      let before = resource.data.trialVotes;
-      let after = request.resource.data.trialVotes;
-      return isAliveSeatedPlayer(resource.data) &&
-        resource.data.phase == 'TRIAL_VOTE' &&
-        resource.data.accusedUid is string &&
-        uid != resource.data.accusedUid &&
-        after.diff(before).affectedKeys().hasOnly([uid]) &&
-        (uid in after) &&
-        after[uid] in ['GUILTY', 'INNOCENT'];
-    }
-
-    function isValidOwnReadyToVoteUpdate() {
-      let uid = request.auth.uid;
-      let before = resource.data.readyToVote;
-      let after = request.resource.data.readyToVote;
-      return isAliveSeatedPlayer(resource.data) &&
-        resource.data.phase == 'DISCUSSION' &&
-        after.diff(before).affectedKeys().hasOnly([uid]) &&
-        (!(uid in after) || after[uid] is bool);
-    }
-
-    function isValidOwnRoleAckUpdate() {
-      let uid = request.auth.uid;
-      let before = resource.data.roleAck;
-      let after = request.resource.data.roleAck;
-      return isAliveSeatedPlayer(resource.data) &&
-        resource.data.phase == 'ROLE_REVEAL' &&
-        after.diff(before).affectedKeys().hasOnly([uid]) &&
-        (!(uid in after) || after[uid] is bool);
-    }
-
-    function isValidOwnNightActionsUpdate() {
-      let uid = request.auth.uid;
-      let before = resource.data.nightActions;
-      let after = request.resource.data.nightActions;
-      let affected = after.diff(before).affectedKeys();
-      return isAliveSeatedPlayer(resource.data) &&
-        affected.size() > 0 &&
-        affected.hasOnly(['step1', 'step2', 'seerResults']) &&
-        (!affected.hasAny(['step1']) || (
-          resource.data.phase == 'NIGHT_1' &&
-          after.step1.diff(before.step1).affectedKeys().hasOnly([uid]) &&
-          (!(uid in after.step1) || isValidNightStep1Action(after.step1[uid]))
+    function isValidNightActionsUpdate(r, d, uid) {
+      let naDiff = d.nightActions.diff(r.nightActions).affectedKeys();
+      return isAlive(r, uid) &&
+        naDiff.size() > 0 &&
+        naDiff.hasOnly(['step1', 'step2', 'seerResults']) &&
+        (!naDiff.hasAny(['step1']) || (
+          r.phase == 'NIGHT_1' &&
+          d.nightActions.step1.diff(r.nightActions.step1).affectedKeys().hasOnly([uid]) &&
+          (!(uid in d.nightActions.step1) || (
+            d.nightActions.step1[uid] is map &&
+            ('targets' in d.nightActions.step1[uid]) &&
+            isValidStep1Targets(d.nightActions.step1[uid].targets)
+          ))
         )) &&
-        (!affected.hasAny(['seerResults']) || (
-          resource.data.phase == 'NIGHT_1' &&
-          after.seerResults.diff(before.seerResults).affectedKeys().hasOnly([uid]) &&
-          (!(uid in after.seerResults) || isValidSeerResult(after.seerResults[uid]))
+        (!naDiff.hasAny(['seerResults']) || (
+          r.phase == 'NIGHT_1' &&
+          d.nightActions.seerResults.diff(r.nightActions.seerResults).affectedKeys().hasOnly([uid]) &&
+          (!(uid in d.nightActions.seerResults) || (
+            d.nightActions.seerResults[uid] is map &&
+            d.nightActions.seerResults[uid].result in ['WOLF', 'VILLAGER'] &&
+            isValidBoundedStr(d.nightActions.seerResults[uid].targetUid, 1, 128)
+          ))
         )) &&
-        (!affected.hasAny(['step2']) || (
-          resource.data.phase == 'NIGHT_2' &&
-          after.step2.diff(before.step2).affectedKeys().hasOnly([uid]) &&
-          (!(uid in after.step2) || isValidWitchAction(after.step2[uid]))
+        (!naDiff.hasAny(['step2']) || (
+          r.phase == 'NIGHT_2' &&
+          d.nightActions.step2.diff(r.nightActions.step2).affectedKeys().hasOnly([uid]) &&
+          (!(uid in d.nightActions.step2) || (
+            d.nightActions.step2[uid] is map &&
+            d.nightActions.step2[uid].type in ['SAVE', 'POISON', 'NONE'] &&
+            (!('targetUid' in d.nightActions.step2[uid]) ||
+              isValidOptStr(d.nightActions.step2[uid].targetUid, 128))
+          ))
         ));
     }
 
-    // Active hunter is already dead when taking the revenge shot
-    function isValidOwnHunterShotUpdate() {
-      let before = resource.data.hunterShot;
-      let after = request.resource.data.hunterShot;
-      return resource.data.phase == 'HUNTER_SHOT' &&
-        before.activeHunterUid == request.auth.uid &&
-        after.diff(before).affectedKeys().hasOnly(['targetUid']) &&
-        isValidOptionalStringValue(after.targetUid, 1, 128);
-    }
-
-    // Dot-notation personal writes: stateVersion must NOT change
-    function isPersonalActionUpdate() {
-      let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return request.resource.data.stateVersion == resource.data.stateVersion &&
+    // Personal dot-notation writes: stateVersion must NOT change
+    function isPersonalAction(r, d, uid) {
+      let affected = d.diff(r).affectedKeys();
+      return d.stateVersion == r.stateVersion &&
         affected.size() > 0 &&
         affected.hasOnly(['dayVotes', 'trialVotes', 'readyToVote', 'roleAck', 'nightActions', 'hunterShot']) &&
-        (!affected.hasAny(['dayVotes']) || isValidOwnDayVoteUpdate()) &&
-        (!affected.hasAny(['trialVotes']) || isValidOwnTrialVoteUpdate()) &&
-        (!affected.hasAny(['readyToVote']) || isValidOwnReadyToVoteUpdate()) &&
-        (!affected.hasAny(['roleAck']) || isValidOwnRoleAckUpdate()) &&
-        (!affected.hasAny(['nightActions']) || isValidOwnNightActionsUpdate()) &&
-        (!affected.hasAny(['hunterShot']) || isValidOwnHunterShotUpdate());
+        (!affected.hasAny(['dayVotes']) || (
+          r.phase == 'DAY_VOTE' &&
+          isAlive(r, uid) &&
+          d.dayVotes.diff(r.dayVotes).affectedKeys().hasOnly([uid]) &&
+          (!(uid in d.dayVotes) || isValidBoundedStr(d.dayVotes[uid], 1, 128))
+        )) &&
+        (!affected.hasAny(['trialVotes']) || (
+          r.phase == 'TRIAL_VOTE' &&
+          isAlive(r, uid) &&
+          r.accusedUid is string &&
+          uid != r.accusedUid &&
+          d.trialVotes.diff(r.trialVotes).affectedKeys().hasOnly([uid]) &&
+          (uid in d.trialVotes) &&
+          d.trialVotes[uid] in ['GUILTY', 'INNOCENT']
+        )) &&
+        (!affected.hasAny(['readyToVote']) || (
+          r.phase == 'DISCUSSION' &&
+          isAlive(r, uid) &&
+          d.readyToVote.diff(r.readyToVote).affectedKeys().hasOnly([uid]) &&
+          (!(uid in d.readyToVote) || d.readyToVote[uid] is bool)
+        )) &&
+        (!affected.hasAny(['roleAck']) || (
+          r.phase == 'ROLE_REVEAL' &&
+          isAlive(r, uid) &&
+          d.roleAck.diff(r.roleAck).affectedKeys().hasOnly([uid]) &&
+          (!(uid in d.roleAck) || d.roleAck[uid] is bool)
+        )) &&
+        (!affected.hasAny(['nightActions']) || isValidNightActionsUpdate(r, d, uid)) &&
+        // Active hunter is already dead when taking the revenge shot
+        (!affected.hasAny(['hunterShot']) || (
+          r.phase == 'HUNTER_SHOT' &&
+          r.hunterShot.activeHunterUid == uid &&
+          d.hunterShot.diff(r.hunterShot).affectedKeys().hasOnly(['targetUid']) &&
+          isValidOptStr(d.hunterShot.targetUid, 128)
+        ));
     }
 
     // New player joining a room while in LOBBY
-    function isJoinRoomTransition() {
-      let uid = request.auth.uid;
-      let beforePlayers = resource.data.players;
-      let afterPlayers = request.resource.data.players;
-      let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return resource.data.phase == 'LOBBY' &&
-        request.resource.data.phase == 'LOBBY' &&
-        request.resource.data.hostUid == resource.data.hostUid &&
+    function isJoinRoom(r, d, uid) {
+      let affected = d.diff(r).affectedKeys();
+      return r.phase == 'LOBBY' &&
+        d.phase == 'LOBBY' &&
+        d.hostUid == r.hostUid &&
         affected.hasOnly(['players', 'stateVersion']) &&
-        !(uid in beforePlayers) &&
-        (uid in afterPlayers) &&
-        afterPlayers.diff(beforePlayers).affectedKeys().hasOnly([uid]) &&
-        afterPlayers.size() == beforePlayers.size() + 1 &&
-        afterPlayers.size() <= resource.data.targetPlayerCount &&
-        isValidPlayerEntry(afterPlayers[uid], uid) &&
-        afterPlayers[uid].isBot == false &&
-        afterPlayers[uid].alive == true &&
-        afterPlayers[uid].role == null &&
-        afterPlayers[uid].wasBitten == false &&
-        afterPlayers[uid].bittenOnRound == null &&
-        afterPlayers[uid].deathRound == null &&
-        afterPlayers[uid].deathCause == null;
-    }
-
-    // Host actions: lobby config, kicking, bots, starting, or resetting game
-    function isHostActionTransition() {
-      return request.auth.uid == resource.data.hostUid &&
-        request.resource.data.hostUid == resource.data.hostUid;
-    }
-
-    // Accused player may end their DEFENSE phase and advance to TRIAL_VOTE
-    function isAccusedDefenseEndTransition() {
-      return resource.data.phase == 'DEFENSE' &&
-        request.resource.data.phase == 'TRIAL_VOTE' &&
-        request.auth.uid == resource.data.accusedUid &&
-        request.resource.data.hostUid == resource.data.hostUid &&
-        request.resource.data.players == resource.data.players;
-    }
-
-    // Any seated player may act as coordinator to resolve/advance active phases
-    function isCoordinatorPhaseTransition() {
-      return isSeatedPlayer(resource.data) &&
-        resource.data.phase != 'LOBBY' &&
-        request.resource.data.phase != 'LOBBY' &&
-        request.resource.data.hostUid == resource.data.hostUid &&
-        request.resource.data.players.size() == resource.data.players.size() &&
-        request.resource.data.players.keys().hasAll(resource.data.players.keys());
+        !(uid in r.players) &&
+        (uid in d.players) &&
+        d.players.diff(r.players).affectedKeys().hasOnly([uid]) &&
+        d.players.size() == r.players.size() + 1 &&
+        d.players.size() <= r.targetPlayerCount &&
+        isValidNewPlayer(d.players[uid], uid);
     }
 
     // System/coordinator runTransaction writes: stateVersion increments by exactly 1
-    function isStateTransitionUpdate() {
-      return request.resource.data.stateVersion == resource.data.stateVersion + 1 &&
+    function isStateTransition(r, d, uid) {
+      return d.stateVersion == r.stateVersion + 1 &&
+        isValidPhase(d.phase) &&
         (
-          isJoinRoomTransition() ||
-          isHostActionTransition() ||
-          isAccusedDefenseEndTransition() ||
-          isCoordinatorPhaseTransition()
+          // Host action: lobby config, kick, fill/clear bots, start, extend time, force advance, reset
+          (uid == r.hostUid && d.hostUid == r.hostUid) ||
+          // New player joining in LOBBY
+          isJoinRoom(r, d, uid) ||
+          // Accused player ending DEFENSE -> TRIAL_VOTE
+          (r.phase == 'DEFENSE' &&
+            d.phase == 'TRIAL_VOTE' &&
+            uid == r.accusedUid &&
+            d.hostUid == r.hostUid &&
+            d.players == r.players) ||
+          // Any seated player acting as coordinator to advance active phases
+          ((uid in r.players) &&
+            r.phase != 'LOBBY' &&
+            d.phase != 'LOBBY' &&
+            d.hostUid == r.hostUid &&
+            d.players.size() == r.players.size() &&
+            d.players.keys().hasAll(r.players.keys()))
         );
+    }
+
+    function canCreateRoom(roomCode) {
+      let d = request.resource.data;
+      let uid = request.auth.uid;
+      return isValidRoomCode(roomCode) &&
+        d.roomCode == roomCode &&
+        d.hostUid == uid &&
+        d.phase == 'LOBBY' &&
+        isValidRoomCore(d) &&
+        d.players.size() >= 1 &&
+        d.players.size() <= d.targetPlayerCount &&
+        (uid in d.players) &&
+        isValidNewPlayer(d.players[uid], uid);
+    }
+
+    function canUpdateRoom(roomCode) {
+      let r = resource.data;
+      let d = request.resource.data;
+      let uid = request.auth.uid;
+      return isValidRoomCode(roomCode) &&
+        d.roomCode == r.roomCode &&
+        d.roomCode == roomCode &&
+        d.createdAt == r.createdAt &&
+        isValidRoomCore(d) &&
+        (isPersonalAction(r, d, uid) || isStateTransition(r, d, uid));
     }
 
     // ===============================================================
@@ -512,39 +267,10 @@ service cloud.firestore {
       allow list: if false;
 
       // Only authenticated users may create a new LOBBY room they host
-      allow create: if isAuthenticated() &&
-        isValidRoomCode(roomCode) &&
-        isValidRoom(request.resource.data) &&
-        request.resource.data.roomCode == roomCode &&
-        request.resource.data.hostUid == request.auth.uid &&
-        request.resource.data.phase == 'LOBBY' &&
-        request.resource.data.winner == null &&
-        request.resource.data.wolfDoubleKillNextNight == false &&
-        request.resource.data.doubleKillActiveThisNight == false &&
-        request.resource.data.accusedUid == null &&
-        request.resource.data.trialVotes.size() == 0 &&
-        request.resource.data.hiddenUnusedRoles.size() == 0 &&
-        request.resource.data.players.size() >= 1 &&
-        request.resource.data.players.size() <= request.resource.data.targetPlayerCount &&
-        (request.auth.uid in request.resource.data.players) &&
-        isValidPlayerEntry(request.resource.data.players[request.auth.uid], request.auth.uid) &&
-        request.resource.data.players[request.auth.uid].isBot == false &&
-        request.resource.data.players[request.auth.uid].alive == true &&
-        request.resource.data.players[request.auth.uid].role == null &&
-        request.resource.data.players[request.auth.uid].wasBitten == false &&
-        request.resource.data.players[request.auth.uid].bittenOnRound == null &&
-        request.resource.data.players[request.auth.uid].deathRound == null &&
-        request.resource.data.players[request.auth.uid].deathCause == null;
+      allow create: if isAuthenticated() && canCreateRoom(roomCode);
 
-      // Enforce immutable fields, full schema validator, and strict update paths
-      allow update: if isAuthenticated() &&
-        isValidRoomCode(roomCode) &&
-        request.resource.data.roomCode == resource.data.roomCode &&
-        request.resource.data.roomCode == roomCode &&
-        request.resource.data.createdAt == resource.data.createdAt &&
-        isValidRoom(request.resource.data) &&
-        isValidCallerPlayerIfPresent(request.resource.data) &&
-        (isPersonalActionUpdate() || isStateTransitionUpdate());
+      // Enforce immutable fields, core bounds, and strict personal/transition paths
+      allow update: if isAuthenticated() && canUpdateRoom(roomCode);
 
       // Rooms may never be deleted by clients
       allow delete: if false;
