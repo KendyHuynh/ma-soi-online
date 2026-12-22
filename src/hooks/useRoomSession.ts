@@ -6,7 +6,7 @@ import {
   saveCafeAudioPrefs,
   type CafeAudioPrefs,
 } from '../services/cafeAudio';
-import { isFirebaseConfigured } from '../services/firebase';
+import { formatFirebaseError, isFirebaseConfigured } from '../services/firebase';
 import {
   createRoomTransport,
   type RoomTransport,
@@ -79,7 +79,7 @@ export function useRoomSession() {
       },
       (err) => {
         if (!active) return;
-        setError(err.message || 'Mất kết nối tới phòng chơi.');
+        setError(formatFirebaseError(err, 'Mất kết nối tới phòng chơi.'));
       },
     );
 
@@ -151,7 +151,7 @@ export function useRoomSession() {
         setSession(nextSession);
         clearInviteRoomCodeFromUrl();
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Không thể tạo phòng.';
+        const message = formatFirebaseError(err, 'Không thể tạo phòng.');
         setError(message);
         throw err;
       } finally {
@@ -184,7 +184,7 @@ export function useRoomSession() {
         setSession(nextSession);
         clearInviteRoomCodeFromUrl();
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Không thể vào phòng.';
+        const message = formatFirebaseError(err, 'Không thể vào phòng.');
         setError(message);
         throw err;
       } finally {
@@ -211,7 +211,7 @@ export function useRoomSession() {
         transportMode: mode,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không khôi phục được phiên trước.');
+      setError(formatFirebaseError(err, 'Không khôi phục được phiên trước.'));
     } finally {
       setLoading(false);
     }
