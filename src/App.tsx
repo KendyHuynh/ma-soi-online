@@ -74,6 +74,7 @@ export default function App() {
           <LobbyView
             room={room}
             currentUid={session.uid}
+            transportMode={session.transportMode}
             audioPrefs={audioPrefs}
             onUpdateAudioPrefs={updateAudioPrefs}
             onUpdateConfig={(patch) =>
@@ -153,6 +154,9 @@ export default function App() {
                 force: true,
               });
             }}
+            onExtendTime={async (extraMs) => {
+              await transport.extendPhaseTime(room.roomCode, session.uid, extraMs);
+            }}
           />
         )}
 
@@ -182,6 +186,9 @@ export default function App() {
               await transport.advancePhase(room.roomCode, session.uid, room.stateVersion, {
                 force: true,
               });
+            }}
+            onExtendTime={async (extraMs) => {
+              await transport.extendPhaseTime(room.roomCode, session.uid, extraMs);
             }}
           />
         )}

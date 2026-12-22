@@ -73,7 +73,7 @@ export function useCafeNarrator(
     if (!room || !currentUid) return;
     if (room.phase === 'LOBBY') return;
 
-    const phaseKey = `${room.roomCode}:${room.phase}:${room.round}:${room.stateVersion}`;
+    const phaseKey = `${room.roomCode}:${room.phase}:${room.round}:${room.phaseStartedAt}`;
     if (lastPhaseKeyRef.current === phaseKey) return;
 
     const prevPhase = prevPhaseRef.current;
@@ -132,7 +132,7 @@ export function useCafeNarrator(
       setActiveNightCue(cue);
       if (!cue) return;
 
-      const baseKey = `${room.roomCode}:${room.phase}:${room.round}:${room.stateVersion}:${cue.slot.id}`;
+      const baseKey = `${room.roomCode}:${room.phase}:${room.round}:${room.phaseStartedAt}:${cue.slot.id}`;
       const wakeKey = `${baseKey}:wake`;
       const sleepKey = `${baseKey}:sleep`;
 

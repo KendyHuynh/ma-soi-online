@@ -34,7 +34,7 @@ export interface ActiveCafeNightCue {
   elapsedInSlotMs: number;
 }
 
-export const CAFE_NIGHT_2_DURATION_MS = 22_000;
+export const CAFE_NIGHT_2_DURATION_MS = 35_000;
 
 type HiddenPoolSettings = Pick<
   HostSettings,
@@ -69,21 +69,21 @@ export function getCafeNight1Schedule(
     id: 'SLEEP',
     label: 'Cả làng đi ngủ',
     startOffsetMs: cursor,
-    durationMs: 4_000,
+    durationMs: 5_000,
     wakeSpeech: `Đêm thứ ${round} buông xuống. Trời tối rồi, cả làng nhắm mắt đi ngủ.`,
     sound: 'NIGHT_FALL',
   });
-  cursor += 4_000;
+  cursor += 5_000;
 
   // 2. Guard (if guaranteed or possible in Hidden Pool)
   if (hasRoleForCafeSchedule(roleCounts, 'GUARD', hostSettings)) {
-    const durationMs = 12_000;
+    const durationMs = 20_000;
     slots.push({
       id: 'GUARD',
       label: 'Bảo Vệ thức dậy',
       startOffsetMs: cursor,
       durationMs,
-      closeNoticeOffsetMs: durationMs - 2_200,
+      closeNoticeOffsetMs: durationMs - 3_000,
       wakeSpeech: 'Bảo Vệ ơi, thức dậy đi. Hãy chọn người cần che chắn đêm nay.',
       sleepSpeech: 'Bảo Vệ đi ngủ lại, nhắm mắt lại.',
       sound: 'GUARD_WAKE',
@@ -93,13 +93,13 @@ export function getCafeNight1Schedule(
 
   // 3. Werewolves (always present)
   {
-    const durationMs = 16_000;
+    const durationMs = 28_000;
     slots.push({
       id: 'WOLF',
       label: 'Ma Sói thức dậy',
       startOffsetMs: cursor,
       durationMs,
-      closeNoticeOffsetMs: durationMs - 2_200,
+      closeNoticeOffsetMs: durationMs - 3_000,
       wakeSpeech: 'Ma Sói ơi, thức dậy đi. Bầy Sói hãy nhìn nhau và chọn con mồi đêm nay.',
       sleepSpeech: 'Ma Sói đi ngủ lại, nhắm mắt lại.',
       sound: 'WOLF_WAKE',
@@ -109,13 +109,13 @@ export function getCafeNight1Schedule(
 
   // 4. Seer (if guaranteed or possible in Hidden Pool)
   if (hasRoleForCafeSchedule(roleCounts, 'SEER', hostSettings)) {
-    const durationMs = 12_000;
+    const durationMs = 20_000;
     slots.push({
       id: 'SEER',
       label: 'Tiên Tri thức dậy',
       startOffsetMs: cursor,
       durationMs,
-      closeNoticeOffsetMs: durationMs - 2_200,
+      closeNoticeOffsetMs: durationMs - 3_000,
       wakeSpeech: 'Tiên Tri ơi, thức dậy đi. Hãy chọn một người để soi.',
       sleepSpeech: 'Tiên Tri đi ngủ lại, nhắm mắt lại.',
       sound: 'SEER_WAKE',
@@ -139,7 +139,7 @@ export function getCafeNight2Slot(): CafeNightSlot {
     label: 'Phù Thủy thức dậy',
     startOffsetMs: 0,
     durationMs: CAFE_NIGHT_2_DURATION_MS,
-    closeNoticeOffsetMs: CAFE_NIGHT_2_DURATION_MS - 2_500,
+    closeNoticeOffsetMs: CAFE_NIGHT_2_DURATION_MS - 3_000,
     wakeSpeech:
       'Phù Thủy ơi, thức dậy đi. Xem nạn nhân của Sói và quyết định dùng bình cứu hoặc bình độc.',
     sleepSpeech: 'Phù Thủy đi ngủ lại, nhắm mắt lại.',

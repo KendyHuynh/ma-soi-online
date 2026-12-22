@@ -24,13 +24,13 @@ import type {
 } from './types';
 
 export const PHASE_DURATION_MS = {
-  ROLE_REVEAL: 18_000,
-  NIGHT_1: 35_000,
-  NIGHT_2: 20_000,
+  ROLE_REVEAL: 30_000,
+  NIGHT_1: 55_000,
+  NIGHT_2: 35_000,
   HUNTER_SHOT: 20_000,
-  DAY_VOTE: 35_000,
+  DAY_VOTE: 60_000,
   DEFENSE: 30_000,
-  TRIAL_VOTE: 25_000,
+  TRIAL_VOTE: 30_000,
 } as const;
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1081,8 +1081,28 @@ export function advanceRoomPhase(
   }
 }
 
+export function extendRoomPhaseTime(
+  inputRoom: RoomDoc,
+  extraMs: number,
+  now: number = Date.now(),
+): RoomDoc {
+  if (
+    inputRoom.phase === 'LOBBY' ||
+    inputRoom.phase === 'GAME_OVER' ||
+    inputRoom.phaseEndTime <= 0 ||
+    extraMs <= 0
+  ) {
+    return inputRoom;
+  }
+  const room = cloneRoom(inputRoom);
+  room.phaseEndTime = Math.max(now, room.phaseEndTime) + extraMs;
+  room.stateVersion += 1;
+  return room;
+}
+
 export function areAllRequiredActionsSubmitted(room: RoomDoc): boolean {
   const aliveHumans = getAlivePlayers(room).filter((p) => !p.isBot);
+  const hasBots = Object.values(room.players).some((p) => p.isBot);
 
   if (room.phase === 'ROLE_REVEAL') {
     return aliveHumans.length > 0 && aliveHumans.every((p) => Boolean(room.roleAck[p.uid]));
@@ -1108,10 +1128,13 @@ export function areAllRequiredActionsSubmitted(room: RoomDoc): boolean {
   }
 
   if (room.phase === 'DAY_VOTE') {
+    // In solo bot test mode, don't auto-skip vote phase the instant the 1 human locks in.
+    if (hasBots && aliveHumans.length === 1) return false;
     return aliveHumans.length > 0 && aliveHumans.every((p) => Boolean(room.dayVotes[p.uid]));
   }
 
   if (room.phase === 'TRIAL_VOTE') {
+    if (hasBots && aliveHumans.length === 1) return false;
     const eligible = aliveHumans.filter((p) => p.uid !== room.accusedUid);
     return eligible.length > 0 && eligible.every((p) => Boolean(room.trialVotes[p.uid]));
   }

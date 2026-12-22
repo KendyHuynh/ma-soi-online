@@ -364,6 +364,101 @@ export function speakVietnamese(text: string, rate: CafeSpeechRate = 1): boolean
   }
 }
 
+export interface SpeakSequenceOptions {
+  rate?: CafeSpeechRate;
+  onSegmentChange?: (index: number, text: string) => void;
+  onEnd?: () => void;
+  onError?: (reason: string) => void;
+}
+
+/**
+ * Reads an array of short Vietnamese sentences sequentially via Web Speech API.
+ * Returns a stop() function to cancel playback immediately.
+ */
+export function speakVietnameseSequence(
+  segments: string[],
+  options: SpeakSequenceOptions = {},
+): () => void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    options.onError?.('Trình duyệt này chưa hỗ trợ đọc giọng nói.');
+    return () => {};
+  }
+
+  const cleanSegments = segments.map((s) => s.trim()).filter(Boolean);
+  if (cleanSegments.length === 0) {
+    options.onEnd?.();
+    return () => {};
+  }
+
+  unlockCafeAudio();
+  const rate = options.rate ?? 1;
+  let cancelled = false;
+  let index = 0;
+
+  const stop = () => {
+    cancelled = true;
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  };
+
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore
+  }
+
+  const speakNext = () => {
+    if (cancelled) return;
+    if (index >= cleanSegments.length) {
+      options.onEnd?.();
+      return;
+    }
+
+    const text = cleanSegments[index];
+    options.onSegmentChange?.(index, text);
+
+    try {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'vi-VN';
+      utter.rate = rate;
+      utter.pitch = 0.96;
+
+      const voices = window.speechSynthesis.getVoices();
+      const viVoice = voices.find((v) => v.lang.toLowerCase().startsWith('vi'));
+      if (viVoice) {
+        utter.voice = viVoice;
+      }
+
+      utter.onend = () => {
+        if (cancelled) return;
+        index += 1;
+        window.setTimeout(speakNext, 160);
+      };
+      utter.onerror = (ev) => {
+        if (cancelled) return;
+        if (ev.error === 'canceled' || ev.error === 'interrupted') return;
+        // Skip problematic segment or report if very first one fails
+        if (index === 0) {
+          options.onError?.('Không thể phát giọng nói trên thiết bị này. Hãy kiểm tra âm lượng hoặc cài gói giọng Tiếng Việt.');
+          return;
+        }
+        index += 1;
+        window.setTimeout(speakNext, 120);
+      };
+
+      window.speechSynthesis.speak(utter);
+    } catch {
+      options.onError?.('Không thể phát giọng nói trên thiết bị này.');
+    }
+  };
+
+  window.setTimeout(speakNext, 80);
+  return stop;
+}
+
 export function playCueWithOptionalVoice(
   sound: CafeSoundEffect,
   speech: string,

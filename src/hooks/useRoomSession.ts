@@ -12,6 +12,7 @@ import {
   type RoomTransport,
 } from '../services/roomTransport';
 import { clearSession, loadSession, saveSession } from '../services/sessionStorage';
+import { clearInviteRoomCodeFromUrl } from '../utils/inviteLink';
 
 export interface ActiveSession {
   roomCode: string;
@@ -148,6 +149,7 @@ export function useRoomSession() {
         saveSession(nextSession);
         setStoredSession({ ...nextSession, updatedAt: Date.now() });
         setSession(nextSession);
+        clearInviteRoomCodeFromUrl();
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Không thể tạo phòng.';
         setError(message);
@@ -180,6 +182,7 @@ export function useRoomSession() {
         saveSession(nextSession);
         setStoredSession({ ...nextSession, updatedAt: Date.now() });
         setSession(nextSession);
+        clearInviteRoomCodeFromUrl();
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Không thể vào phòng.';
         setError(message);
@@ -220,6 +223,7 @@ export function useRoomSession() {
     setError(null);
     clearSession();
     setStoredSession(null);
+    clearInviteRoomCodeFromUrl();
   }, []);
 
   const transport = useMemo(() => {

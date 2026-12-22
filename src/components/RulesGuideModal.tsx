@@ -72,6 +72,7 @@ export function RulesGuideModal({
             presetId={presetId}
             collapsible={false}
             defaultExpanded
+            isOpen={open}
           />
         </div>
       </div>

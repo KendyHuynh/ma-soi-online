@@ -11,6 +11,7 @@ import {
   assignRolesAndStart,
   clearBotsFromRoom,
   createInitialRoom,
+  extendRoomPhaseTime,
   fillRoomWithBots,
   generateRoomCode,
   getSeerInspectionResult,
@@ -72,6 +73,7 @@ export interface RoomTransport {
     expectedStateVersion?: number,
     options?: { force?: boolean },
   ): Promise<boolean>;
+  extendPhaseTime(roomCode: string, hostUid: string, extraMs: number): Promise<void>;
   resetForNewGame(roomCode: string, hostUid: string): Promise<void>;
 
   // Personal player actions (updateDoc dot-notation in Firestore)
@@ -442,6 +444,21 @@ export class FirestoreRoomTransport implements RoomTransport {
     });
   }
 
+  async extendPhaseTime(roomCode: string, hostUid: string, extraMs: number): Promise<void> {
+    const { db } = getFirebaseServices();
+    const ref = doc(db, 'rooms', roomCode);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const room = snap.data() as RoomDoc;
+      if (room.hostUid !== hostUid) throw new Error('Chỉ chủ phòng mới có thể thêm giờ.');
+      const next = extendRoomPhaseTime(room, extraMs, Date.now());
+      if (next !== room) {
+        tx.set(ref, next);
+      }
+    });
+  }
+
   async resetForNewGame(roomCode: string, hostUid: string): Promise<void> {
     const { db } = getFirebaseServices();
     const ref = doc(db, 'rooms', roomCode);
@@ -683,6 +700,16 @@ export class LocalRoomTransport implements RoomTransport {
     }
     this.writeRoom(advanceRoomPhase(room, Date.now()));
     return true;
+  }
+
+  async extendPhaseTime(roomCode: string, hostUid: string, extraMs: number): Promise<void> {
+    const room = this.readRoom(roomCode);
+    if (!room) return;
+    if (room.hostUid !== hostUid) throw new Error('Chỉ chủ phòng mới có thể thêm giờ.');
+    const next = extendRoomPhaseTime(room, extraMs, Date.now());
+    if (next !== room) {
+      this.writeRoom(next);
+    }
   }
 
   async resetForNewGame(roomCode: string, hostUid: string): Promise<void> {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Crosshair,
   FastForward,
   Gavel,
@@ -29,6 +30,7 @@ interface DayPhaseViewProps {
   onSubmitDayVote: (targetUid: string) => Promise<void>;
   onSubmitTrialVote: (choice: TrialVoteChoice) => Promise<void>;
   onForceAdvance: () => Promise<void>;
+  onExtendTime?: (extraMs: number) => Promise<void>;
 }
 
 export function DayPhaseView({
@@ -40,6 +42,7 @@ export function DayPhaseView({
   onSubmitDayVote,
   onSubmitTrialVote,
   onForceAdvance,
+  onExtendTime,
 }: DayPhaseViewProps) {
   const me = room.players[currentUid];
   const isHost = room.hostUid === currentUid;
@@ -244,15 +247,29 @@ export function DayPhaseView({
           </p>
         </section>
 
-        {canFinishEarly && (
-          <button
-            type="button"
-            onClick={() => void onForceAdvance()}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-3 text-sm font-bold text-slate-950 transition-colors"
-          >
-            <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-            <span>Đã biện hộ xong — Sang Phán quyết ngay</span>
-          </button>
+        {(canFinishEarly || (isHost && onExtendTime)) && (
+          <div className="flex flex-wrap gap-2">
+            {isHost && onExtendTime && (
+              <button
+                type="button"
+                onClick={() => void onExtendTime(15_000)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/60 bg-amber-950/40 px-4 py-3 text-sm font-semibold text-amber-200 hover:bg-amber-900/50"
+              >
+                <Clock className="w-4 h-4" aria-hidden="true" />
+                <span>+15s</span>
+              </button>
+            )}
+            {canFinishEarly && (
+              <button
+                type="button"
+                onClick={() => void onForceAdvance()}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-3 text-sm font-bold text-slate-950 transition-colors"
+              >
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>Đã biện hộ xong — Sang Phán quyết ngay</span>
+              </button>
+            )}
+          </div>
         )}
 
         <RoleCardHold player={me} compact />
@@ -400,14 +417,26 @@ export function DayPhaseView({
         )}
 
         {isHost && (
-          <button
-            type="button"
-            onClick={() => void onForceAdvance()}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-700/60 bg-sky-950/40 px-4 py-2.5 text-xs font-semibold text-sky-200"
-          >
-            <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{isLocalMode ? 'Tua nhanh chốt phán quyết (Test)' : 'Buộc chốt phán quyết / Tiếp tục'}</span>
-          </button>
+          <div className="flex gap-2">
+            {onExtendTime && (
+              <button
+                type="button"
+                onClick={() => void onExtendTime(15_000)}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-600/60 bg-amber-950/35 px-3.5 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/45"
+              >
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>+15s</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void onForceAdvance()}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-700/60 bg-sky-950/40 px-4 py-2.5 text-xs font-semibold text-sky-200"
+            >
+              <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isLocalMode ? 'Tua nhanh chốt phán quyết (Test)' : 'Buộc chốt phán quyết / Tiếp tục'}</span>
+            </button>
+          </div>
         )}
 
         <dialog
@@ -492,6 +521,17 @@ export function DayPhaseView({
               >
                 <ThumbsUp className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{iAmReady ? 'Đã sẵn sàng bỏ phiếu' : 'Sẵn sàng bỏ phiếu'}</span>
+              </button>
+            )}
+
+            {isHost && onExtendTime && (
+              <button
+                type="button"
+                onClick={() => void onExtendTime(60_000)}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-600/60 bg-amber-950/35 px-3 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/45"
+              >
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>+1 phút</span>
               </button>
             )}
 
@@ -636,14 +676,26 @@ export function DayPhaseView({
       )}
 
       {isHost && (
-        <button
-          type="button"
-          onClick={() => void onForceAdvance()}
-          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-700/60 bg-sky-950/40 px-4 py-2.5 text-xs font-semibold text-sky-200"
-        >
-          <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>{isLocalMode ? 'Tua nhanh chốt phiếu (Test)' : 'Buộc chốt phiếu / Tiếp tục'}</span>
-        </button>
+        <div className="flex gap-2">
+          {onExtendTime && (
+            <button
+              type="button"
+              onClick={() => void onExtendTime(30_000)}
+              className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-600/60 bg-amber-950/35 px-3.5 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/45"
+            >
+              <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>+30s</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void onForceAdvance()}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-sky-700/60 bg-sky-950/40 px-4 py-2.5 text-xs font-semibold text-sky-200"
+          >
+            <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isLocalMode ? 'Tua nhanh chốt phiếu (Test)' : 'Buộc chốt phiếu / Tiếp tục'}</span>
+          </button>
+        </div>
       )}
     </div>
   );

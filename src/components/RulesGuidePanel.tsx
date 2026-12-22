@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -8,13 +8,20 @@ import {
   Copy,
   Moon,
   ShieldAlert,
+  Square,
   Trophy,
+  Volume2,
 } from 'lucide-react';
 import {
   buildDynamicRulesGuide,
+  buildRulesSpeechSegments,
   formatRulesSummaryForChat,
 } from '../game/rulesGuide';
 import type { HostSettings, PresetId, RoleCounts } from '../game/types';
+import {
+  speakVietnameseSequence,
+  type CafeSpeechRate,
+} from '../services/cafeAudio';
 
 interface RulesGuidePanelProps {
   targetPlayerCount: number;
@@ -24,7 +31,15 @@ interface RulesGuidePanelProps {
   /** In Lobby, starts collapsed into a compact summary bar */
   collapsible?: boolean;
   defaultExpanded?: boolean;
+  /** Optional external signal (e.g. modal closed) to stop speaking */
+  isOpen?: boolean;
 }
+
+const SPEED_OPTIONS: Array<{ value: CafeSpeechRate; label: string }> = [
+  { value: 0.85, label: 'Chậm' },
+  { value: 1, label: 'Chuẩn' },
+  { value: 1.15, label: 'Nhanh' },
+];
 
 export function RulesGuidePanel({
   targetPlayerCount,
@@ -33,10 +48,17 @@ export function RulesGuidePanel({
   presetId,
   collapsible = false,
   defaultExpanded = true,
+  isOpen = true,
 }: RulesGuidePanelProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [showZeroRoles, setShowZeroRoles] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speechIndex, setSpeechIndex] = useState(0);
+  const [speechText, setSpeechText] = useState('');
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const [speechRate, setSpeechRate] = useState<CafeSpeechRate>(1);
+  const stopSpeechRef = useRef<(() => void) | null>(null);
   const tableCaptionId = useId();
   const panelBodyId = useId();
 
@@ -44,6 +66,67 @@ export function RulesGuidePanel({
     () => buildDynamicRulesGuide(targetPlayerCount, roleCounts, hostSettings, presetId),
     [targetPlayerCount, roleCounts, hostSettings, presetId],
   );
+
+  const speechSegments = useMemo(() => buildRulesSpeechSegments(guide), [guide]);
+
+  const stopSpeaking = () => {
+    stopSpeechRef.current?.();
+    stopSpeechRef.current = null;
+    setIsSpeaking(false);
+    setSpeechText('');
+  };
+
+  // Stop speech when unmounting, closing modal, or changing game config
+  useEffect(() => {
+    if (!isOpen) {
+      stopSpeaking();
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeechRef.current?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isSpeaking) {
+      stopSpeaking();
+    }
+  }, [targetPlayerCount, presetId, roleCounts, hostSettings.enableDefensePhase, hostSettings.enableHiddenPool, hostSettings.enableWolfCub]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleToggleSpeech = (e: React.MouseEvent, overrideRate?: CafeSpeechRate) => {
+    e.stopPropagation();
+    if (isSpeaking && overrideRate === undefined) {
+      stopSpeaking();
+      return;
+    }
+    stopSpeaking();
+    setSpeechError(null);
+    const rate = overrideRate ?? speechRate;
+    setIsSpeaking(true);
+    setSpeechIndex(0);
+    setSpeechText(speechSegments[0] ?? '');
+
+    stopSpeechRef.current = speakVietnameseSequence(speechSegments, {
+      rate,
+      onSegmentChange: (idx, text) => {
+        setSpeechIndex(idx);
+        setSpeechText(text);
+      },
+      onEnd: () => {
+        stopSpeechRef.current = null;
+        setIsSpeaking(false);
+        setSpeechText('');
+      },
+      onError: (reason) => {
+        stopSpeechRef.current = null;
+        setIsSpeaking(false);
+        setSpeechText('');
+        setSpeechError(reason);
+      },
+    });
+  };
 
   const handleCopySummary = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -98,7 +181,30 @@ export function RulesGuidePanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleToggleSpeech}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              isSpeaking
+                ? 'border-amber-500 bg-amber-950/60 text-amber-200 hover:bg-amber-900/60'
+                : 'border-amber-700/60 bg-amber-950/30 text-amber-200 hover:border-amber-400'
+            }`}
+            title="Đọc tóm tắt luật chơi của đúng bàn hiện tại bằng giọng tiếng Việt"
+          >
+            {isSpeaking ? (
+              <>
+                <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+                <span>Dừng đọc</span>
+              </>
+            ) : (
+              <>
+                <Volume2 className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
+                <span>Nghe tóm tắt luật</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={handleCopySummary}
@@ -136,6 +242,59 @@ export function RulesGuidePanel({
           )}
         </div>
       </div>
+
+      {/* Live spoken summary caption bar */}
+      {(isSpeaking || speechError) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`px-4 py-2.5 border-b border-[var(--border-subtle)] text-xs space-y-2 ${
+            speechError ? 'bg-red-950/35 text-red-200' : 'bg-amber-950/25 text-amber-100'
+          }`}
+        >
+          {speechError ? (
+            <p>{speechError}</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-300">
+                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    Đang đọc {speechIndex + 1}/{speechSegments.length}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1">
+                  {SPEED_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={(e) => {
+                        setSpeechRate(opt.value);
+                        handleToggleSpeech(e, opt.value);
+                      }}
+                      className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                        speechRate === opt.value
+                          ? 'border-amber-400 bg-amber-900/60 text-amber-100'
+                          : 'border-[var(--border-subtle)] bg-[#0f1420] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={stopSpeaking}
+                    className="ml-1 rounded-md border border-red-700/60 bg-red-950/50 px-2 py-0.5 text-[10px] font-semibold text-red-200"
+                  >
+                    Dừng
+                  </button>
+                </div>
+              </div>
+              <p className="leading-relaxed text-amber-50/95">{speechText}</p>
+            </>
+          )}
+        </div>
+      )}
 
       {isExpanded && (
         <div id={panelBodyId} className="p-4 space-y-5 text-sm">

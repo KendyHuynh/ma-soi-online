@@ -6,6 +6,7 @@ import {
 } from '../roles';
 import {
   buildDynamicRulesGuide,
+  buildRulesSpeechSegments,
   formatRulesSummaryForChat,
 } from '../rulesGuide';
 
@@ -54,5 +55,26 @@ describe('Dynamic rules guide', () => {
     expect(guide20.activeRoles).toHaveLength(3);
     expect(guide20.inactiveRoles).toHaveLength(6);
     expect(guide20.winConditions.wolvesExample).toContain('5 Sói – 5 người phe khác');
+  });
+
+  it('builds natural spoken Vietnamese summary segments for standard and advanced configs', () => {
+    const roles = computePresetRoles('CHAOS', 10, { enableWolfCub: true });
+    const settings = {
+      ...createDefaultHostSettings(10),
+      enableWolfCub: true,
+      enableDefensePhase: true,
+      enableHiddenPool: true,
+      hiddenPoolExtraCount: 1 as const,
+      hiddenPoolExtraRoles: ['GUARD' as const],
+    };
+    const guide = buildDynamicRulesGuide(10, roles, settings, 'CHAOS');
+    const segments = buildRulesSpeechSegments(guide);
+
+    expect(segments.length).toBeGreaterThan(5);
+    expect(segments[0]).toContain('Bể Role ẩn');
+    expect(segments.some((s) => s.includes('Sói Con'))).toBe(true);
+    expect(segments.some((s) => s.includes('Thằng Ngố'))).toBe(true);
+    expect(segments.some((s) => s.includes('Biện hộ 30s'))).toBe(true);
+    expect(segments.some((s) => s.includes('Điều kiện thắng'))).toBe(true);
   });
 });

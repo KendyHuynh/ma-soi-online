@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AlertCircle,
   FlaskConical,
+  Link2,
   LogIn,
   Moon,
   Plus,
@@ -14,6 +15,7 @@ import { MAX_NAME_LENGTH } from '../game/roles';
 import type { TransportMode } from '../game/types';
 import { isFirebaseConfigured } from '../services/firebase';
 import type { StoredSession } from '../services/sessionStorage';
+import { readInviteRoomCodeFromUrl } from '../utils/inviteLink';
 
 interface HomeScreenProps {
   storedSession: StoredSession | null;
@@ -34,8 +36,9 @@ export function HomeScreen({
   onRestoreSession,
   onClearError,
 }: HomeScreenProps) {
+  const [invitedCode] = useState<string | null>(() => readInviteRoomCodeFromUrl());
   const [name, setName] = useState(storedSession?.playerName ?? '');
-  const [roomCode, setRoomCode] = useState('');
+  const [roomCode, setRoomCode] = useState(invitedCode ?? '');
   const [mode, setMode] = useState<TransportMode>(
     isFirebaseConfigured ? 'FIRESTORE' : 'LOCAL',
   );
@@ -82,6 +85,63 @@ export function HomeScreen({
     }
   };
 
+  const renderJoinForm = (isPrimary: boolean) => (
+    <form onSubmit={(e) => void handleJoin(e)} className="space-y-2.5">
+      <div className="flex gap-2">
+        <label htmlFor="room-code-input" className="sr-only">
+          Mã phòng 5 ký tự
+        </label>
+        <input
+          id="room-code-input"
+          type="text"
+          inputMode="text"
+          maxLength={5}
+          placeholder="MÃ 5 KÝ TỰ"
+          value={roomCode}
+          onChange={(e) => {
+            setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+            if (error) onClearError();
+          }}
+          onBlur={() => setCodeTouched(true)}
+          aria-invalid={Boolean(codeError)}
+          className="flex-1 min-w-0 rounded-xl border border-[var(--border-strong)] bg-[#0c101a] px-3.5 py-2.5 text-center font-mono-num text-base font-bold tracking-[0.2em] uppercase text-[var(--text-primary)] placeholder:text-xs placeholder:tracking-normal placeholder:font-sans placeholder:text-[var(--text-muted)]"
+        />
+        <button
+          type="submit"
+          disabled={loading}
+          className={`inline-flex items-center justify-center gap-1.5 rounded-xl disabled:opacity-50 px-4 py-2.5 text-sm font-semibold transition-colors shrink-0 ${
+            isPrimary
+              ? 'bg-red-700 hover:bg-red-600 active:bg-red-800 text-white'
+              : 'border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--moon)] text-[var(--text-primary)]'
+          }`}
+        >
+          <LogIn
+            className={`w-4 h-4 ${isPrimary ? 'text-white' : 'text-[var(--moon)]'}`}
+            aria-hidden="true"
+          />
+          <span>{loading && isPrimary ? 'Đang vào...' : 'Vào phòng'}</span>
+        </button>
+      </div>
+      {codeError && <p className="text-xs text-red-300">{codeError}</p>}
+    </form>
+  );
+
+  const renderCreateButton = (isPrimary: boolean) => (
+    <button
+      type="button"
+      disabled={loading}
+      onClick={() => void handleCreate()}
+      className={`w-full inline-flex items-center justify-center gap-2 rounded-xl disabled:opacity-50 px-4 py-3 text-sm font-semibold transition-colors ${
+        isPrimary
+          ? 'bg-red-700 hover:bg-red-600 active:bg-red-800 text-white'
+          : 'border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--moon)] text-[var(--text-primary)]'
+      }`}
+    >
+      <Plus className="w-4 h-4" aria-hidden="true" />
+      <span>{loading && isPrimary ? 'Đang xử lý...' : 'Tạo phòng mới'}</span>
+    </button>
+  );
+
   return (
     <main className="mx-auto max-w-md px-4 py-8 sm:py-12 safe-top safe-bottom space-y-6">
       {/* Header */}
@@ -96,6 +156,26 @@ export function HomeScreen({
           Tự động hóa hoàn toàn vai trò Quản Trò cho nhóm 5–20 người. Không cần tài khoản, không cần chat trong app.
         </p>
       </header>
+
+      {/* Invite Banner */}
+      {invitedCode && (
+        <section className="rounded-2xl border border-sky-500/50 bg-sky-950/35 p-4 flex items-start gap-3">
+          <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 border border-sky-400/40">
+            <Link2 className="w-4 h-4 text-[var(--moon)]" aria-hidden="true" />
+          </div>
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-sm font-semibold text-sky-100">
+              Bạn được mời vào phòng{' '}
+              <span className="font-mono-num tracking-wider text-[var(--moon)]">
+                {invitedCode}
+              </span>
+            </div>
+            <p className="text-xs text-sky-200/80">
+              Nhập tên hiển thị của bạn rồi bấm &ldquo;Vào phòng&rdquo; bên dưới để tham gia ngay.
+            </p>
+          </div>
+        </section>
+      )}
 
       {/* Restore previous session card */}
       {storedSession && (
@@ -174,7 +254,7 @@ export function HomeScreen({
 
           {!isFirebaseConfigured && mode === 'FIRESTORE' && (
             <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-700/40 rounded-lg px-3 py-2">
-              Chưa phát hiện biến môi trường <code>VITE_FIREBASE_*</code>. Hãy sao chép <code>.env.example</code> thành <code>.env</code> để chơi Online, hoặc chuyển sang <strong>Test Cục Bộ + Bot</strong> để trải nghiệm ngay.
+              Web này chưa kết nối Firebase Online (thiếu biến <code>VITE_FIREBASE_*</code> trong GitHub Secrets hoặc <code>.env</code>). Hãy kết nối Firebase Spark miễn phí để chơi cùng bạn bè trên nhiều máy, hoặc chọn <strong>Test Cục Bộ + Bot</strong> để chơi thử trên 1 máy.
             </p>
           )}
         </div>
@@ -223,58 +303,39 @@ export function HomeScreen({
           </div>
         )}
 
-        {/* Primary Action: Create Room */}
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => void handleCreate()}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-red-700 hover:bg-red-600 active:bg-red-800 disabled:opacity-50 px-4 py-3 text-sm font-semibold text-white transition-colors"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          <span>{loading ? 'Đang xử lý...' : 'Tạo phòng mới'}</span>
-        </button>
+        {invitedCode ? (
+          <>
+            {/* Prioritized Action when arriving via invite link */}
+            {renderJoinForm(true)}
 
-        {/* Divider */}
-        <div className="relative flex items-center">
-          <div className="flex-grow border-t border-[var(--border-subtle)]" />
-          <span className="mx-3 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-            hoặc vào bằng mã phòng
-          </span>
-          <div className="flex-grow border-t border-[var(--border-subtle)]" />
-        </div>
+            <div className="relative flex items-center">
+              <div className="flex-grow border-t border-[var(--border-subtle)]" />
+              <span className="mx-3 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                hoặc tạo phòng riêng
+              </span>
+              <div className="flex-grow border-t border-[var(--border-subtle)]" />
+            </div>
 
-        {/* Join Room Form */}
-        <form onSubmit={(e) => void handleJoin(e)} className="space-y-2.5">
-          <div className="flex gap-2">
-            <label htmlFor="room-code-input" className="sr-only">
-              Mã phòng 5 ký tự
-            </label>
-            <input
-              id="room-code-input"
-              type="text"
-              inputMode="text"
-              maxLength={5}
-              placeholder="MÃ 5 KÝ TỰ"
-              value={roomCode}
-              onChange={(e) => {
-                setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
-                if (error) onClearError();
-              }}
-              onBlur={() => setCodeTouched(true)}
-              aria-invalid={Boolean(codeError)}
-              className="flex-1 min-w-0 rounded-xl border border-[var(--border-strong)] bg-[#0c101a] px-3.5 py-2.5 text-center font-mono-num text-base font-bold tracking-[0.2em] uppercase text-[var(--text-primary)] placeholder:text-xs placeholder:tracking-normal placeholder:font-sans placeholder:text-[var(--text-muted)]"
-            />
-            <button
-              type="submit"
-              disabled={loading}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--moon)] disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition-colors shrink-0"
-            >
-              <LogIn className="w-4 h-4 text-[var(--moon)]" aria-hidden="true" />
-              <span>Vào phòng</span>
-            </button>
-          </div>
-          {codeError && <p className="text-xs text-red-300">{codeError}</p>}
-        </form>
+            {renderCreateButton(false)}
+          </>
+        ) : (
+          <>
+            {/* Primary Action: Create Room */}
+            {renderCreateButton(true)}
+
+            {/* Divider */}
+            <div className="relative flex items-center">
+              <div className="flex-grow border-t border-[var(--border-subtle)]" />
+              <span className="mx-3 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                hoặc vào bằng mã phòng
+              </span>
+              <div className="flex-grow border-t border-[var(--border-subtle)]" />
+            </div>
+
+            {/* Join Room Form */}
+            {renderJoinForm(false)}
+          </>
+        )}
       </section>
 
       {/* Brief feature highlight footer */}

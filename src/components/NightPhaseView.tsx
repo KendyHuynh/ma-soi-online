@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Eye,
   FastForward,
   Flame,
@@ -29,6 +30,7 @@ interface NightPhaseViewProps {
   onSubmitNight1: (targets: string[], seerResult?: SeerResult) => Promise<void>;
   onSubmitWitch: (action: WitchAction) => Promise<void>;
   onForceAdvance: () => Promise<void>;
+  onExtendTime?: (extraMs: number) => Promise<void>;
 }
 
 export function NightPhaseView({
@@ -39,6 +41,7 @@ export function NightPhaseView({
   onSubmitNight1,
   onSubmitWitch,
   onForceAdvance,
+  onExtendTime,
 }: NightPhaseViewProps) {
   const me = room.players[currentUid];
   const isHost = room.hostUid === currentUid;
@@ -195,14 +198,26 @@ export function NightPhaseView({
           ? 'Chế độ Test: Bạn có thể tua nhanh qua thời gian chờ giả Anti-leak.'
           : 'Đang chờ hết giờ pha đêm (Anti-leak). Chủ phòng có thể chuyển tiếp nếu cần.'}
       </div>
-      <button
-        type="button"
-        onClick={() => void onForceAdvance()}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-900/50"
-      >
-        <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
-        <span>{isLocalMode ? 'Tua nhanh (Test)' : 'Buộc chuyển pha / Tiếp tục'}</span>
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        {onExtendTime && (
+          <button
+            type="button"
+            onClick={() => void onExtendTime(30_000)}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-600/60 bg-amber-950/35 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-900/45"
+          >
+            <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>+30s</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => void onForceAdvance()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700/60 bg-sky-950/40 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-900/50"
+        >
+          <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>{isLocalMode ? 'Tua nhanh (Test)' : 'Buộc chuyển pha / Tiếp tục'}</span>
+        </button>
+      </div>
     </div>
   );
 

@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import {
   Bot,
+  Check,
+  Copy,
   Crown,
+  Link2,
   Minus,
   Play,
   Plus,
+  Share2,
   Trash2,
   UserMinus,
   Volume2,
@@ -23,7 +27,14 @@ import {
   suggestEnableWolfCub,
   validateRoleConfig,
 } from '../game/roles';
-import type { HostSettings, PresetId, RoleCounts, RoleId, RoomDoc } from '../game/types';
+import type {
+  HostSettings,
+  PresetId,
+  RoleCounts,
+  RoleId,
+  RoomDoc,
+  TransportMode,
+} from '../game/types';
 import {
   CAFE_PREVIEW_CUES,
   playCueWithOptionalVoice,
@@ -33,11 +44,13 @@ import {
   type CafeSpeechRate,
 } from '../services/cafeAudio';
 import type { LobbyConfigPatch } from '../services/roomTransport';
+import { buildRoomInviteMessage, buildRoomInviteUrl } from '../utils/inviteLink';
 import { RulesGuidePanel } from './RulesGuidePanel';
 
 interface LobbyViewProps {
   room: RoomDoc;
   currentUid: string;
+  transportMode: TransportMode;
   audioPrefs: CafeAudioPrefs;
   onUpdateAudioPrefs: (patch: Partial<CafeAudioPrefs>) => void;
   onUpdateConfig: (patch: LobbyConfigPatch) => Promise<void>;
@@ -56,9 +69,35 @@ const SPEECH_RATE_OPTIONS: Array<{ value: CafeSpeechRate; label: string }> = [
   { value: 1.15, label: 'Nhanh' },
 ];
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function LobbyView({
   room,
   currentUid,
+  transportMode,
   audioPrefs,
   onUpdateAudioPrefs,
   onUpdateConfig,
@@ -69,6 +108,7 @@ export function LobbyView({
 }: LobbyViewProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState<'none' | 'link' | 'code'>('none');
 
   const isHost = room.hostUid === currentUid;
   const playerList = Object.values(room.players).sort((a, b) => a.joinedAt - b.joinedAt);
@@ -108,6 +148,46 @@ export function LobbyView({
     } finally {
       setBusy(false);
     }
+  };
+
+  const flashCopied = (kind: 'link' | 'code') => {
+    setCopiedInvite(kind);
+    window.setTimeout(() => {
+      setCopiedInvite((prev) => (prev === kind ? 'none' : prev));
+    }, 2000);
+  };
+
+  const handleCopyCode = async () => {
+    const ok = await copyTextSafe(room.roomCode);
+    if (ok) flashCopied('code');
+  };
+
+  const handleCopyInviteLink = async () => {
+    const url = buildRoomInviteUrl(room.roomCode);
+    const ok = await copyTextSafe(url);
+    if (ok) flashCopied('link');
+  };
+
+  const handleShareInvite = async () => {
+    const url = buildRoomInviteUrl(room.roomCode);
+    const message = buildRoomInviteMessage(room.roomCode);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: 'Ma Sói Online',
+          text: `Mời bạn vào chơi Ma Sói Online! Mã phòng: ${room.roomCode}`,
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+        // Fallback to copying message if share fails for non-cancel reason
+      }
+    }
+    const ok = await copyTextSafe(message);
+    if (ok) flashCopied('link');
   };
 
   const handleTargetCountChange = (nextCount: number) => {
@@ -160,6 +240,80 @@ export function LobbyView({
           <span>{actionError}</span>
         </div>
       )}
+
+      {/* Invite Friends Card */}
+      <section className="surface-elevated rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+              <Link2 className="w-4 h-4 text-[var(--moon)]" aria-hidden="true" />
+              <span>Mời bạn bè vào phòng</span>
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Mã phòng 5 ký tự hoặc gửi link mời trực tiếp
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyCode()}
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[#0c111c] px-3 py-1.5 hover:border-[var(--moon)] transition-colors"
+            title="Bấm để sao chép mã phòng"
+          >
+            <span className="font-mono-num text-xl font-bold tracking-[0.2em] text-[var(--moon)]">
+              {room.roomCode}
+            </span>
+            {copiedInvite === 'code' ? (
+              <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+            ) : (
+              <Copy className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => void handleCopyInviteLink()}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-colors ${
+              copiedInvite === 'link'
+                ? 'border-emerald-500/70 bg-emerald-950/45 text-emerald-200'
+                : 'border-[var(--border-strong)] bg-[#0f1624] text-[var(--text-primary)] hover:border-[var(--moon)]'
+            }`}
+          >
+            {copiedInvite === 'link' ? (
+              <>
+                <Check className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                <span>Đã chép link!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4 text-[var(--moon)]" aria-hidden="true" />
+                <span>Sao chép link mời</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleShareInvite()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-700 hover:bg-sky-600 active:bg-sky-800 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-white transition-colors"
+          >
+            <Share2 className="w-4 h-4" aria-hidden="true" />
+            <span>Chia sẻ ngay</span>
+          </button>
+        </div>
+
+        {transportMode === 'FIRESTORE' ? (
+          <p className="text-xs text-emerald-300 bg-emerald-950/30 border border-emerald-700/40 rounded-lg px-3 py-2">
+            Gửi link qua Zalo, Messenger hoặc Discord — bạn bè bấm vào sẽ tự điền mã phòng.
+          </p>
+        ) : (
+          <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-700/40 rounded-lg px-3 py-2">
+            Đang ở chế độ <strong>Test Cục Bộ</strong> (chỉ chạy trên trình duyệt này). Để bạn bè trên điện thoại khác vào chung phòng, hãy kết nối Firebase Online miễn phí.
+          </p>
+        )}
+      </section>
 
       {/* Player count selector (5 - 20) */}
       <section className="surface-card rounded-2xl p-4 space-y-3">

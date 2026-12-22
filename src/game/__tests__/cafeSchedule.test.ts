@@ -25,10 +25,10 @@ describe('Cafe mode night wake-up schedule', () => {
 
     expect(schedule.map((s) => s.id)).toEqual(['SLEEP', 'GUARD', 'WOLF', 'SEER']);
     expect(schedule[0].startOffsetMs).toBe(0);
-    expect(schedule[1].startOffsetMs).toBe(4_000);
-    expect(schedule[2].startOffsetMs).toBe(16_000);
-    expect(schedule[3].startOffsetMs).toBe(32_000);
-    expect(getCafeNight1DurationMs(roles)).toBe(44_000);
+    expect(schedule[1].startOffsetMs).toBe(5_000);
+    expect(schedule[2].startOffsetMs).toBe(25_000);
+    expect(schedule[3].startOffsetMs).toBe(53_000);
+    expect(getCafeNight1DurationMs(roles)).toBe(73_000);
   });
 
   it('skips GUARD and SEER slots when absent in custom role counts', () => {
@@ -39,7 +39,7 @@ describe('Cafe mode night wake-up schedule', () => {
     const schedule = getCafeNight1Schedule(custom, 2);
     expect(schedule.map((s) => s.id)).toEqual(['SLEEP', 'WOLF']);
     expect(schedule[0].wakeSpeech).toContain('Đêm thứ 2');
-    expect(getCafeNight1DurationMs(custom)).toBe(20_000);
+    expect(getCafeNight1DurationMs(custom)).toBe(33_000);
   });
 
   it('uses Cafe durations in engine NIGHT_1 and NIGHT_2 transitions', () => {
@@ -88,23 +88,23 @@ describe('Cafe mode night wake-up schedule', () => {
     expect(sleepCue?.slot.id).toBe('SLEEP');
     expect(sleepCue?.isClosing).toBe(false);
 
-    const guardCue = getActiveCafeNightCue(room, 6_000);
+    const guardCue = getActiveCafeNightCue(room, 8_000);
     expect(guardCue?.slot.id).toBe('GUARD');
     expect(guardCue?.isClosing).toBe(false);
 
-    const guardClosing = getActiveCafeNightCue(room, 15_500);
+    const guardClosing = getActiveCafeNightCue(room, 24_000);
     expect(guardClosing?.slot.id).toBe('GUARD');
     expect(guardClosing?.isClosing).toBe(true);
 
-    const wolfCue = getActiveCafeNightCue(room, 20_000);
+    const wolfCue = getActiveCafeNightCue(room, 30_000);
     expect(wolfCue?.slot.id).toBe('WOLF');
 
-    const seerCue = getActiveCafeNightCue(room, 35_000);
+    const seerCue = getActiveCafeNightCue(room, 58_000);
     expect(seerCue?.slot.id).toBe('SEER');
 
     const discordCue = getActiveCafeNightCue(
       { ...room, hostSettings: { ...room.hostSettings, experienceMode: 'DISCORD' } },
-      20_000,
+      30_000,
     );
     expect(discordCue).toBeNull();
   });

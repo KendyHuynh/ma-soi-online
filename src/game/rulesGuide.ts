@@ -352,3 +352,114 @@ export function formatRulesSummaryForChat(guide: DynamicRulesGuide): string {
   lines.push('', 'Chúc cả làng chơi vui!');
   return lines.join('\n');
 }
+
+/**
+ * Generates short, natural Vietnamese spoken sentences so Web Speech API reads
+ * the current game's rules summary smoothly without browser truncation.
+ */
+export function buildRulesSpeechSegments(guide: DynamicRulesGuide): string[] {
+  const segments: string[] = [];
+
+  // 1. Overview
+  if (guide.hiddenPool) {
+    const lockedText = guide.hiddenPool.lockedRoles
+      .map((r) => `${r.countLabel} ${ROLE_META[r.roleId].shortName}`)
+      .join(', ');
+    const flexText = guide.hiddenPool.flexPoolRoles
+      .map((r) => ROLE_META[r.roleId].shortName)
+      .join(', ');
+    segments.push(
+      `Tóm tắt luật Ma Sói bàn ${guide.targetPlayerCount} người, ${guide.presetName}. Ván này bật Bể Role ẩn với ${guide.hiddenPool.extraCount} lá giấu ngoài ván.`,
+    );
+    segments.push(`Vai chắc chắn có mặt gồm: ${lockedText}.`);
+    segments.push(
+      `Bể vai có thể xuất hiện gồm: ${flexText}, trong đó ${guide.hiddenPool.extraCount} lá sẽ nằm ngoài ván đến khi kết thúc.`,
+    );
+  } else {
+    const roleText = guide.activeRoles
+      .map((r) => `${r.countLabel} ${ROLE_META[r.roleId].shortName}`)
+      .join(', ');
+    segments.push(
+      `Tóm tắt luật Ma Sói bàn ${guide.targetPlayerCount} người, ${guide.presetName}. Các vai trong ván gồm: ${roleText}.`,
+    );
+  }
+
+  // 2. Concise explanation per relevant role
+  const rowsToExplain = guide.hiddenPool
+    ? [...guide.hiddenPool.lockedRoles, ...guide.hiddenPool.flexPoolRoles]
+    : guide.activeRoles;
+
+  const explained = new Set<string>();
+  for (const row of rowsToExplain) {
+    if (explained.has(row.roleId)) continue;
+    explained.add(row.roleId);
+    const meta = ROLE_META[row.roleId];
+    switch (row.roleId) {
+      case 'WOLF':
+        segments.push('Sói thường: mỗi đêm cùng đàn chọn một người để cắn.');
+        break;
+      case 'WOLF_CUB':
+        segments.push(
+          'Sói Con: thuộc phe Sói. Nếu Sói Con chết, đêm kế tiếp đàn Sói được cắn tối đa hai mục tiêu.',
+        );
+        break;
+      case 'CURSED_WOLF':
+        segments.push(
+          'Bán Sói: khởi đầu là Dân, Tiên Tri soi ra Dân. Bị Sói cắn mà không được cứu sẽ hóa Sói từ đêm sau.',
+        );
+        break;
+      case 'SEER':
+        segments.push('Tiên Tri: mỗi đêm soi một người để biết là Sói hay Dân.');
+        break;
+      case 'GUARD':
+        segments.push(
+          'Bảo Vệ: mỗi đêm che chắn một người khỏi nanh Sói, không lặp lại hai đêm liên tiếp.',
+        );
+        break;
+      case 'HUNTER':
+        segments.push('Thợ Săn: khi chết được bắn trả kéo theo một người còn sống.');
+        break;
+      case 'WITCH':
+        segments.push(
+          'Phù Thủy: có một bình cứu và một bình độc, mỗi đêm dùng tối đa một bình.',
+        );
+        break;
+      case 'TANNER':
+        segments.push(
+          'Thằng Ngố: phe thứ ba, thắng đơn độc ngay nếu bị làng treo cổ ban ngày.',
+        );
+        break;
+      default:
+        segments.push(`${meta.name}: ${meta.shortDescription}`);
+        break;
+    }
+  }
+
+  // 3. Night & Day flow
+  for (const step of guide.nightSteps) {
+    segments.push(step.replace(/•/g, ', ').replace(/→/g, ' rồi đến '));
+  }
+
+  const discussionSetting = guide.balanceSummary.settingsLines.find((s) =>
+    s.label.includes('Thời gian thảo luận'),
+  );
+  const voteRule = guide.dayAndSpecialNotes.find(
+    (n) => n.startsWith('Bỏ phiếu 2 vòng') || n.startsWith('Bỏ phiếu ban ngày'),
+  );
+  if (discussionSetting && voteRule) {
+    segments.push(
+      `Ban ngày thảo luận ${discussionSetting.value}. ${voteRule.replace(/→/g, ' rồi đến ')}`,
+    );
+  }
+
+  // 4. Win conditions
+  segments.push(
+    `Điều kiện thắng: Phe Dân thắng khi không còn Sói sống. Phe Sói thắng khi số Sói sống bằng hoặc nhiều hơn số người phe khác.`,
+  );
+  if (guide.winConditions.tanner) {
+    segments.push('Riêng Thằng Ngố thắng đơn độc nếu bị treo cổ ban ngày.');
+  }
+
+  segments.push('Hết phần tóm tắt luật chơi. Chúc cả làng chơi vui!');
+  return segments;
+}

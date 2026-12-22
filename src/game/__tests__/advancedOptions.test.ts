@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   advanceRoomPhase,
+  areAllRequiredActionsSubmitted,
   assignRolesAndStart,
   createInitialRoom,
+  extendRoomPhaseTime,
   fillRoomWithBots,
   getSeerInspectionResult,
   resolveDayVote,
@@ -293,5 +295,31 @@ describe('9.3 Hidden Role Pool & Dynamic Rules Guide', () => {
     expect(chatText).toContain('Bể vai có thể xuất hiện (+1 lá ẩn):');
     expect(chatText).toContain('? Phù Thủy');
     expect(chatText).toContain('Sói Con');
+  });
+
+  it('extends phase time without changing phaseStartedAt and guards solo bot DAY_VOTE auto-skip', () => {
+    let room = createInitialRoom({
+      roomCode: 'TIME1',
+      hostUid: 'h',
+      hostName: 'Host',
+      targetPlayerCount: 7,
+      preset: 'STANDARD',
+    });
+    room = fillRoomWithBots(room, 1000);
+    room = assignRolesAndStart(room, 2000);
+    room = advanceRoomPhase(room, 3000); // NIGHT_1
+
+    const extended = extendRoomPhaseTime(room, 30_000, 4000);
+    expect(extended.phaseStartedAt).toBe(room.phaseStartedAt);
+    expect(extended.phaseEndTime).toBe(room.phaseEndTime + 30_000);
+    expect(extended.stateVersion).toBe(room.stateVersion + 1);
+
+    // Solo human with bots: locking in DAY_VOTE must not auto-skip instantly
+    const voteRoom: RoomDoc = {
+      ...extended,
+      phase: 'DAY_VOTE',
+      dayVotes: { h: 'SKIP' },
+    };
+    expect(areAllRequiredActionsSubmitted(voteRoom)).toBe(false);
   });
 });
